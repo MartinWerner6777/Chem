@@ -1,0 +1,120 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@fontsource/jetbrains-mono/400.css';
+@import '@fontsource/jetbrains-mono/500.css';
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+:root,
+[data-theme='dark'] {
+  --c-bg: #0a0c0f;
+  --c-panel: #0f1216;
+  --c-panel-2: #14181d;
+  --c-hover: #1a1f25;
+  --c-border: #20262d;
+  --c-border-strong: #2c333c;
+  --c-text: #e4e8ee;
+  --c-muted: #8a94a3;
+  --c-faint: #5a6372;
+  --c-accent: #22d3ee;
+  --c-accent-2: #3b82f6;
+  --c-accent-soft: rgba(34, 211, 238, 0.1);
+  --c-ok: #34d399;
+  --c-warn: #fbbf24;
+  --c-err: #f87171;
+  --c-grid: #1b2026;
+  --c-canvas: #0c0f12;
+  color-scheme: dark;
+}
+[data-theme='light'] {
+  --c-bg: #f5f6f8;
+  --c-panel: #ffffff;
+  --c-panel-2: #f8f9fb;
+  --c-hover: #eef0f3;
+  --c-border: #e2e5ea;
+  --c-border-strong: #cfd4db;
+  --c-text: #12161c;
+  --c-muted: #5b6472;
+  --c-faint: #8a94a3;
+  --c-accent: #0891b2;
+  --c-accent-2: #2563eb;
+  --c-accent-soft: rgba(8, 145, 178, 0.09);
+  --c-ok: #059669;
+  --c-warn: #b45309;
+  --c-err: #dc2626;
+  --c-grid: #eceef2;
+  --c-canvas: #ffffff;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--c-bg);
+  --color-panel: var(--c-panel);
+  --color-panel-2: var(--c-panel-2);
+  --color-hover: var(--c-hover);
+  --color-line: var(--c-border);
+  --color-line-strong: var(--c-border-strong);
+  --color-fg: var(--c-text);
+  --color-muted: var(--c-muted);
+  --color-faint: var(--c-faint);
+  --color-accent: var(--c-accent);
+  --color-accent-2: var(--c-accent-2);
+  --color-accent-soft: var(--c-accent-soft);
+  --color-ok: var(--c-ok);
+  --color-warn: var(--c-warn);
+  --color-err: var(--c-err);
+  --color-canvas: var(--c-canvas);
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  background: var(--c-bg);
+  color: var(--c-text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-border-strong) transparent;
+}
+::selection {
+  background: var(--c-accent-soft);
+}
+:focus-visible {
+  outline: 1.5px solid var(--c-accent);
+  outline-offset: 1px;
+}
+input[type='number']::-webkit-inner-spin-button {
+  opacity: 0.4;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+.bg-dots {
+  background-image: radial-gradient(var(--c-grid) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
+/* RDKit draws for white paper. In dark mode invert lightness but keep hues. */
+[data-theme='dark'] .mol-svg svg {
+  filter: invert(0.9) hue-rotate(180deg) saturate(1.3);
+}
