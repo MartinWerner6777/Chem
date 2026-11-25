@@ -18,6 +18,12 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A bare Alt press is the first half of the module shortcut. Ketcher would
+      // queue a deferred handler for it that crashes if the module switches.
+      if (e.key === 'Alt') {
+        e.stopPropagation();
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -25,26 +31,30 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         setAi(!useApp.getState().aiOpen);
-      } else if (e.altKey && /^[1-8]$/.test(e.key)) {
-        const m = MODULES.find((x) => x.key === e.key);
+      } else if (e.altKey && /^Digit[1-8]$/.test(e.code)) {
+        // e.code keeps this layout independent (Alt+4 is "¢" on a Mac keyboard)
+        const m = MODULES.find((x) => x.key === e.code.slice(5));
         if (m) {
           e.preventDefault();
           setModule(m.id);
-        }
-      }
+        } else return;
+      } else return;
+      // Handled here, so keep it away from document level listeners (Ketcher
+      // queues a deferred handler that would run after its editor unmounts)
+      e.stopPropagation();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [setPalette, setAi, setModule]);
 
   const Active = moduleById(module).component;
 
   return (
-    <div className="flex h-full overflow-hidden">
-      <Sidebar />
+    <div className="flex h-full overflow-hidden print:block print:h-auto print:overflow-visible">
+      <div className="contents print:hidden"><Sidebar /></div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar />
-        <main className="relative min-h-0 flex-1 overflow-hidden">
+        <div className="print:hidden"><TopBar /></div>
+        <main className="relative min-h-0 flex-1 overflow-hidden print:overflow-visible">
           <ErrorBoundary key={module}>
             <Suspense fallback={<Loading />}>
               <Active />

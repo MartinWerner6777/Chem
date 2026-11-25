@@ -43,6 +43,8 @@ interface AppState {
   stoichPrefill: { formula: string; mw?: number } | null;
   labLabelQueue: string[];
   spectrum: SpectrumContext | null;
+  /** Plain text summaries modules publish for the assistant and the report */
+  moduleNotes: Partial<Record<ModuleId, string>>;
   toasts: Toast[];
   setModule: (m: ModuleId) => void;
   toggleTheme: () => void;
@@ -55,6 +57,7 @@ interface AppState {
   sendLabel: (label: string) => void;
   consumeLabels: () => string[];
   setSpectrum: (s: SpectrumContext | null) => void;
+  setModuleNote: (m: ModuleId, note: string) => void;
   toast: (text: string, kind?: Toast['kind']) => void;
   dismiss: (id: number) => void;
 }
@@ -83,6 +86,7 @@ export const useApp = create<AppState>()(
       stoichPrefill: null,
       labLabelQueue: [],
       spectrum: null,
+      moduleNotes: {},
       toasts: [],
       setModule: (module) => set({ module }),
       toggleTheme: () => set({ theme: get().theme === 'dark' ? 'light' : 'dark' }),
@@ -109,6 +113,7 @@ export const useApp = create<AppState>()(
         return v;
       },
       setSpectrum: (spectrum) => set({ spectrum }),
+      setModuleNote: (m, note) => set((st) => (st.moduleNotes[m] === note ? st : { moduleNotes: { ...st.moduleNotes, [m]: note } })),
       toast: (text, kind = 'info') => {
         const id = ++toastId;
         set((s) => ({ toasts: [...s.toasts, { id, kind, text }] }));

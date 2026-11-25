@@ -36,16 +36,24 @@ export const FUNCTIONAL_GROUPS: FunctionalGroup[] = [
   { id: 'ether', name: 'Ether', smarts: '[OD2]([#6;!$(C=O)])[#6;!$(C=O)]', ir: [{ min: 1050, max: 1150, label: 'C–O–C stretch', intensity: 's' }], hnmr: [3.3, 4] },
   { id: 'alkylhalide', name: 'Alkyl halide', smarts: '[CX4][Cl,Br,I]', ir: [{ min: 500, max: 800, label: 'C–X stretch', intensity: 's' }] },
   { id: 'fluoro', name: 'C–F', smarts: '[#6]F', ir: [{ min: 1000, max: 1400, label: 'C–F stretch', intensity: 's' }] },
-  { id: 'sp3ch', name: 'Alkyl C–H', smarts: '[CX4;!H0]', ir: [{ min: 2850, max: 2960, label: 'sp³ C–H stretch', intensity: 's' }], hnmr: [0.8, 2] },
+  { id: 'sp3ch', name: 'Alkyl C–H', smarts: '[CX4;!H0]', ir: [{ min: 2850, max: 3000, label: 'sp³ C–H stretch', intensity: 's' }], hnmr: [0.8, 2] },
   { id: 'thiol', name: 'Thiol', smarts: '[SX2H]', ir: [{ min: 2550, max: 2600, label: 'S–H stretch', intensity: 'w' }] },
   { id: 'sulfonamide', name: 'Sulfonamide / sulfone', smarts: '[SX4](=O)(=O)', ir: [{ min: 1300, max: 1350, label: 'S=O asym. stretch', intensity: 's' }, { min: 1120, max: 1160, label: 'S=O sym. stretch', intensity: 's' }] },
 ];
 
 /** Generic IR correlation lookup for a peak position. */
-export function irAssignments(wavenumber: number): { group: string; band: IRBand }[] {
-  const out: { group: string; band: IRBand }[] = [];
-  for (const g of FUNCTIONAL_GROUPS) for (const b of g.ir) if (wavenumber >= b.min - 10 && wavenumber <= b.max + 10) out.push({ group: g.name, band: b });
-  return out;
+export function irAssignments(wavenumber: number, prefer?: Set<string>): { group: string; band: IRBand; confirmed: boolean }[] {
+  const out: { group: string; band: IRBand; confirmed: boolean; d: number }[] = [];
+  for (const g of FUNCTIONAL_GROUPS)
+    for (const b of g.ir)
+      if (wavenumber >= b.min - 10 && wavenumber <= b.max + 10) {
+        const centre = (b.min + b.max) / 2;
+        out.push({ group: g.name, band: b, confirmed: prefer?.has(g.name) ?? false, d: Math.abs(wavenumber - centre) / Math.max(1, b.max - b.min) });
+      }
+  // Groups present in the known structure first, then the closest band centre
+  out.sort((a, b) => Number(b.confirmed) - Number(a.confirmed) || a.d - b.d);
+  const filtered = prefer && prefer.size > 0 && out.some((o) => o.confirmed) ? out.filter((o) => o.confirmed) : out;
+  return filtered.map(({ group, band, confirmed }) => ({ group, band, confirmed }));
 }
 
 /** ¹H NMR chemical shift regions (ppm, relative to TMS). */
