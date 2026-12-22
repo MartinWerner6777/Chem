@@ -208,7 +208,7 @@ export default function ProcessSim() {
   const gap = res ? res.green - res.grey : 0;
   const dp = product === 'h2' ? 2 : 0;
 
-  // Publish a compact summary for the assistant and the lab report
+  // Publish a compact summary for the lab report
   useEffect(() => {
     if (!res) return;
     setModuleNote(

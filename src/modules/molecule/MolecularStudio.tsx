@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { Atom, Beaker, Bot, Calculator, Download, ExternalLink, FlaskConical, History, Loader2, Sparkles } from 'lucide-react';
+import { Atom, Beaker, Calculator, Download, ExternalLink, FlaskConical, History, Loader2, Sparkles } from 'lucide-react';
 import { useApp } from '../../store/app';
 import { useRDKit } from './useRDKit';
 import { loadSmiles } from './actions';
@@ -175,7 +175,7 @@ export default function MolecularStudio() {
 }
 
 function PropertiesPanel({ svg, pngRef, groups }: { svg: string; pngRef: React.MutableRefObject<(() => string) | null>; groups: { g: (typeof FUNCTIONAL_GROUPS)[number]; n: number }[] }) {
-  const { molecule, setModule, sendToStoich, sendLabel, setAi, toast } = useApp();
+  const { molecule, setModule, sendToStoich, sendLabel, toast } = useApp();
   const { R } = useRDKit();
   const [tab, setTab] = useState<'props' | 'groups' | 'export'>('props');
   if (!molecule) return <Panel title="Properties"><Empty icon={<History size={20} />} title="No molecule" hint="Search PubChem, load an example, or start drawing." /></Panel>;
@@ -261,7 +261,6 @@ function PropertiesPanel({ svg, pngRef, groups }: { svg: string; pngRef: React.M
               <Button size="sm" icon={<Sparkles size={12} />} onClick={() => setModule('predict')}>PyMolPredict</Button>
               <Button size="sm" icon={<Calculator size={12} />} onClick={() => d && sendToStoich(d.formula.replace(/[+-]\d*$/, ''), d.mw)}>Stoichiometry</Button>
               <Button size="sm" icon={<FlaskConical size={12} />} onClick={() => { sendLabel(molecule.name); toast(`Label “${molecule.name}” added to Lab Designer`, 'ok'); }}>Lab label</Button>
-              <Button size="sm" icon={<Bot size={12} />} onClick={() => setAi(true)}>Ask assistant</Button>
             </div>
           </div>
           <p className="text-[11px] text-faint">Source {molecule.source === 'pubchem' ? 'PubChem' : molecule.source}. Descriptors computed locally with RDKit {molecule.cid ? 'and cross-checked against PubChem' : ''}.</p>

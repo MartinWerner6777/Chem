@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, Atom, Bot, Calculator, FlaskRound, Moon, Search, Sigma } from 'lucide-react';
+import { ArrowRight, Atom, Calculator, FlaskRound, Moon, Search, Sigma } from 'lucide-react';
 import { MODULES } from '../modules/registry';
 import { useApp } from '../store/app';
 import { ELEMENTS } from '../data/elements';
@@ -17,7 +17,7 @@ interface Cmd {
 }
 
 export function CommandPalette() {
-  const { paletteOpen, setPalette, setModule, toggleTheme, setAi, dispatchIntent } = useApp();
+  const { paletteOpen, setPalette, setModule, toggleTheme, dispatchIntent } = useApp();
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -54,7 +54,6 @@ export function CommandPalette() {
       out.push({ id: 'mod-' + m.id, group: 'Go to', label: m.label, hint: m.description, icon: <Icon size={14} />, run: () => { setModule(m.id); close(); } });
     });
     out.push({ id: 'theme', group: 'Actions', label: 'Toggle light or dark theme', icon: <Moon size={14} />, run: () => { toggleTheme(); close(); } });
-    out.push({ id: 'ai', group: 'Actions', label: 'Open assistant', icon: <Bot size={14} />, run: () => { setAi(true); close(); } });
     EXAMPLE_MOLECULES.forEach((m) =>
       out.push({ id: 'ex-' + m.name, group: 'Molecules', label: m.name, hint: m.smiles, icon: <Atom size={14} />, run: () => dispatchIntent({ type: 'smiles', smiles: m.smiles, name: m.name }, 'molecule') }),
     );
@@ -78,7 +77,7 @@ export function CommandPalette() {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 40)
       .map(([c]) => c);
-  }, [q, setPalette, setModule, toggleTheme, setAi, dispatchIntent]);
+  }, [q, setPalette, setModule, toggleTheme, dispatchIntent]);
 
   useEffect(() => {
     listRef.current?.querySelector(`[data-idx="${sel}"]`)?.scrollIntoView({ block: 'nearest' });

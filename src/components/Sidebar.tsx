@@ -1,10 +1,10 @@
-import { Moon, Sun, Search, Bot } from 'lucide-react';
+import { Moon, Sun, Search } from 'lucide-react';
 import { MODULES } from '../modules/registry';
 import { useApp } from '../store/app';
 import { cx } from './ui';
 
 export function Sidebar() {
-  const { module, setModule, theme, toggleTheme, setPalette, aiOpen, setAi } = useApp();
+  const { module, setModule, theme, toggleTheme, setPalette } = useApp();
   return (
     <nav aria-label="Modules" className="flex w-[52px] shrink-0 flex-col items-center gap-1 border-r border-line bg-panel py-2 md:w-[188px] md:items-stretch md:px-2">
       <div className="mb-2 flex h-8 items-center gap-2 px-1.5">
@@ -42,14 +42,6 @@ export function Sidebar() {
         );
       })}
       <div className="mt-auto flex flex-col gap-1">
-        <button
-          onClick={() => setAi(!aiOpen)}
-          className={cx('flex h-8 items-center gap-2.5 rounded-md px-2 text-[12.5px]', aiOpen ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-hover hover:text-fg')}
-          title="Assistant (Ctrl+J)"
-        >
-          <Bot size={15} />
-          <span className="hidden md:inline">Assistant</span>
-        </button>
         <button onClick={toggleTheme} className="flex h-8 items-center gap-2.5 rounded-md px-2 text-[12.5px] text-muted hover:bg-hover hover:text-fg" title="Toggle theme">
           {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
           <span className="hidden md:inline">{theme === 'dark' ? 'Light' : 'Dark'} theme</span>

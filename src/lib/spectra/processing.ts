@@ -152,9 +152,11 @@ export interface Peak {
 /**
  * Local maxima with topographic prominence above a threshold. Peaks closer than
  * minDistance (in x units) to a taller peak are dropped. Area is integrated with
- * the trapezoid rule between the two prominence bases.
+ * the trapezoid rule between the two valleys next to the peak, either down to
+ * zero (for baseline corrected data) or down to the straight line between the
+ * valleys (`area: 'local'`, for raw data that sits on an offset).
  */
-export function findPeaks(x: number[], y: number[], opts: { minProminence?: number; minDistance?: number; minHeight?: number; maxPeaks?: number } = {}): Peak[] {
+export function findPeaks(x: number[], y: number[], opts: { minProminence?: number; minDistance?: number; minHeight?: number; maxPeaks?: number; area?: 'zero' | 'local' } = {}): Peak[] {
   const n = y.length;
   const range = Math.max(...y) - Math.min(...y) || 1;
   const minProm = opts.minProminence ?? range * 0.05;
@@ -192,7 +194,9 @@ export function findPeaks(x: number[], y: number[], opts: { minProminence?: numb
     while (a > li && y[a - 1] <= y[a] + tol) a--;
     let b = i;
     while (b < ri && y[b + 1] <= y[b] + tol) b++;
-    cands.push({ index: i, x: x[i], y: y[i], prominence: prom, fwhm: Math.abs(xr - xl), left: a, right: b, area: trapz(x.slice(a, b + 1), y.slice(a, b + 1)) });
+    const xs = x.slice(a, b + 1);
+    const foot = (v: number) => (opts.area === 'local' ? y[a] + ((y[b] - y[a]) * (v - x[a])) / (x[b] - x[a] || 1) : 0);
+    cands.push({ index: i, x: x[i], y: y[i], prominence: prom, fwhm: Math.abs(xr - xl), left: a, right: b, area: trapz(xs, y.slice(a, b + 1).map((v, k) => v - foot(xs[k]))) });
   }
   cands.sort((a, b) => b.prominence - a.prominence);
   const kept: Peak[] = [];
@@ -295,30 +299,62 @@ export interface ParsedTable {
   skipped: number;
 }
 
-/** Parses CSV/TSV with automatic delimiter detection and German decimal commas. */
+/** Splits one line and respects quotes, so "1,5","2,0" stays two values. */
+function splitLine(line: string, delimiter: string): string[] {
+  if (delimiter === ' ') return line.trim().split(/\s+/);
+  const out: string[] = [];
+  let cur = '';
+  let quoted = false;
+  for (const ch of line) {
+    if (ch === '"') quoted = !quoted;
+    else if (ch === delimiter && !quoted) {
+      out.push(cur.trim());
+      cur = '';
+    } else cur += ch;
+  }
+  return [...out, cur.trim()];
+}
+
+/**
+ * Parses CSV, TSV and space separated tables. Delimiter and decimal mark are
+ * detected. The decimal mark is decided per column, because exports mix
+ * "1.5" and "2,5". A dot only counts as thousands separator in a column that
+ * also shows it together with a comma (1.234,5) or more than once (1.234.567).
+ */
 export function parseCsv(text: string): ParsedTable {
-  const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#'));
-  if (!lines.length) throw new Error('File is empty');
-  const sample = lines.slice(0, 20).join('\n');
-  const counts = { '\t': (sample.match(/\t/g) ?? []).length, ';': (sample.match(/;/g) ?? []).length, ',': (sample.match(/,/g) ?? []).length };
-  let delimiter = counts['\t'] > 0 ? '\t' : counts[';'] > 0 ? ';' : ',';
-  if (delimiter === ',' && counts[','] === 0) delimiter = /\s+/.test(lines[0].trim()) ? ' ' : ',';
-  const split = (l: string) => (delimiter === ' ' ? l.trim().split(/\s+/) : l.split(delimiter)).map((c) => c.trim().replace(/^"|"$/g, ''));
-  const decimalComma = delimiter !== ',' && /\d,\d/.test(sample);
-  const toNum = (s: string) => Number(decimalComma ? s.replace(/\./g, '').replace(',', '.') : s);
-  const first = split(lines[0]);
-  const hasHeader = first.some((c) => c !== '' && !Number.isFinite(toNum(c)));
-  const headers = hasHeader ? first : first.map((_, i) => `col${i + 1}`);
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#'));
+  if (!lines.length) throw new Error('The file is empty');
+  const sample = lines.slice(0, 20).join('\n').replace(/"[^"]*"/g, '""');
+  const count = (re: RegExp) => (sample.match(re) ?? []).length;
+  let delimiter = count(/\t/g) ? '\t' : count(/;/g) ? ';' : ',';
+  if (delimiter === ',' && !count(/,/g)) delimiter = ' ';
+  let cells = lines.map((l) => splitLine(l, delimiter));
+
+  // Comma as separator and as decimal mark: "x,y" over "1,5,2,0"
+  const width = cells[0].length;
+  const body = cells.slice(1);
+  if (delimiter === ',' && width >= 2 && /[A-Za-z]/.test(cells[0].join('')) && body.length && body.every((r) => r.length === 2 * width && r.every((c) => /^-?\d+$/.test(c))))
+    cells = [cells[0], ...body.map((r) => Array.from({ length: width }, (_, i) => `${r[2 * i]},${r[2 * i + 1]}`))];
+
+  const columns = Math.max(...cells.map((r) => r.length));
+  const thousandsDot = Array.from({ length: columns }, (_, i) => cells.some((r) => /\d\.\d{3},\d|\d\.\d{3}\.\d{3}/.test(r[i] ?? '')));
+  let decimalComma = false;
+  const toNum = (s: string, col: number) => {
+    if (s === '') return NaN;
+    if (!s.includes(',')) return Number(thousandsDot[col] ? s.replace(/\./g, '') : s);
+    if (/,\d{3}\.\d/.test(s)) return Number(s.replace(/,/g, '')); // 1,234.5
+    decimalComma = true;
+    return Number((thousandsDot[col] ? s.replace(/\./g, '') : s).replace(',', '.'));
+  };
+  const hasHeader = cells[0].some((c, i) => c !== '' && !Number.isFinite(toNum(c, i)));
+  const headers = hasHeader ? cells[0].map((h, i) => h || `Column ${i + 1}`) : cells[0].map((_, i) => `Column ${i + 1}`);
   let skipped = 0;
   const rows: number[][] = [];
-  for (const l of lines.slice(hasHeader ? 1 : 0)) {
-    const r = split(l).map(toNum);
-    if (r.length < 2 || r.slice(0, 2).some((v) => !Number.isFinite(v))) {
-      skipped++;
-      continue;
-    }
-    rows.push(r);
+  for (const r of cells.slice(hasHeader ? 1 : 0)) {
+    const v = r.map(toNum);
+    if (v.length < 2 || v.slice(0, 2).some((n) => !Number.isFinite(n))) skipped++;
+    else rows.push(v);
   }
-  if (!rows.length) throw new Error('No numeric rows found');
+  if (!rows.length) throw new Error('No rows with at least two numbers found');
   return { headers, rows, delimiter, decimalComma, skipped };
 }

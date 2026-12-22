@@ -75,7 +75,7 @@ describe('CSV parser', () => {
   });
   it('handles headerless whitespace data', () => {
     const t = parseCsv('400 0.1\n410 0.2');
-    expect(t.headers).toEqual(['col1', 'col2']);
+    expect(t.headers).toEqual(['Column 1', 'Column 2']);
     expect(t.rows).toHaveLength(2);
   });
 });

@@ -34,12 +34,17 @@ export type MassUnit = keyof typeof MASS_UNITS;
 export type ConcUnit = keyof typeof CONC_UNITS;
 export type PressureUnit = keyof typeof PRESSURE_UNITS;
 
+const positive = (v: number, name: string) => {
+  if (!(Number.isFinite(v) && v > 0)) throw new Error(`${name} must be greater than zero`);
+};
+
 // ----- Molarity -----
 export function molarity(opts: { formula: string; mass: number; massUnit: MassUnit; volume: number; volumeUnit: VolumeUnit }): CalcResult<{ M: number; n: number; Mw: number }> {
+  positive(opts.mass, 'Mass');
+  positive(opts.volume, 'Volume');
   const Mw = molarMass(opts.formula);
   const g = opts.mass * MASS_UNITS[opts.massUnit];
   const L = opts.volume * VOLUME_UNITS[opts.volumeUnit];
-  if (L <= 0) throw new Error('Volume must be positive');
   const n = g / Mw;
   const M = n / L;
   return {
@@ -57,6 +62,8 @@ export function molarity(opts: { formula: string; mass: number; massUnit: MassUn
 
 /** Mass needed to prepare a target concentration. */
 export function massForSolution(opts: { formula: string; conc: number; concUnit: ConcUnit; volume: number; volumeUnit: VolumeUnit }): CalcResult<{ g: number; n: number; Mw: number }> {
+  positive(opts.conc, 'Concentration');
+  positive(opts.volume, 'Volume');
   const Mw = molarMass(opts.formula);
   const c = opts.conc * CONC_UNITS[opts.concUnit];
   const L = opts.volume * VOLUME_UNITS[opts.volumeUnit];
@@ -104,7 +111,9 @@ export function dilution(known: { c1?: number; V1?: number; c2?: number; V2?: nu
 
 /** Serial dilution: each step dilutes by `factor`. */
 export function serialDilution(c0: number, factor: number, steps: number) {
-  if (factor <= 1) throw new Error('Dilution factor must be > 1');
+  positive(c0, 'Stock concentration');
+  if (!(factor > 1)) throw new Error('The dilution factor must be greater than 1');
+  if (!Number.isInteger(steps) || steps < 1 || steps > 20) throw new Error('Choose between 1 and 20 steps');
   return Array.from({ length: steps + 1 }, (_, i) => ({ step: i, conc: c0 / factor ** i, totalFactor: factor ** i }));
 }
 
@@ -119,6 +128,7 @@ export function limitingReagent(equation: string, reagents: ReagentInput[], prod
   const prod = bal.products.find((p) => p.formula === product);
   if (!prod) throw new Error(`Product ${product} not found in equation`);
   const analyses = reagents.map((r) => {
+    positive(r.mass, `Mass of ${r.formula}`);
     const sp = bal.reactants.find((x) => x.formula === r.formula);
     if (!sp) throw new Error(`Reactant ${r.formula} not found in equation`);
     const Mw = molarMass(r.formula);
@@ -145,6 +155,7 @@ export function limitingReagent(equation: string, reagents: ReagentInput[], prod
       return { formula: a.formula, molLeft: left, gLeft: left * a.Mw };
     });
   let percent: number | undefined;
+  if (actualYieldG !== undefined && actualYieldG < 0) throw new Error('The actual yield cannot be negative');
   if (actualYieldG !== undefined && actualYieldG > 0) {
     percent = (actualYieldG / theoretical) * 100;
     steps.push({ label: 'Percent yield', expr: `${actualYieldG} g ÷ ${fmt(theoretical)} g × 100`, value: `${fmt(percent, 4)} %` });

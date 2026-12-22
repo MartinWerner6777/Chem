@@ -36,20 +36,18 @@ interface AppState {
   module: ModuleId;
   theme: 'dark' | 'light';
   paletteOpen: boolean;
-  aiOpen: boolean;
   molecule: ActiveMolecule | null;
   history: { name: string; smiles: string; cid?: number }[];
   /** Pending hand-offs between modules */
   stoichPrefill: { formula: string; mw?: number } | null;
   labLabelQueue: string[];
   spectrum: SpectrumContext | null;
-  /** Plain text summaries modules publish for the assistant and the report */
+  /** Plain text summaries modules publish for the report */
   moduleNotes: Partial<Record<ModuleId, string>>;
   toasts: Toast[];
   setModule: (m: ModuleId) => void;
   toggleTheme: () => void;
   setPalette: (o: boolean) => void;
-  setAi: (o: boolean) => void;
   setMolecule: (m: ActiveMolecule | null) => void;
   patchMolecule: (p: Partial<ActiveMolecule>) => void;
   sendToStoich: (formula: string, mw?: number) => void;
@@ -80,7 +78,6 @@ export const useApp = create<AppState>()(
       module: 'molecule',
       theme: 'dark',
       paletteOpen: false,
-      aiOpen: false,
       molecule: null,
       history: [],
       stoichPrefill: null,
@@ -91,7 +88,6 @@ export const useApp = create<AppState>()(
       setModule: (module) => set({ module }),
       toggleTheme: () => set({ theme: get().theme === 'dark' ? 'light' : 'dark' }),
       setPalette: (paletteOpen) => set({ paletteOpen }),
-      setAi: (aiOpen) => set({ aiOpen }),
       setMolecule: (molecule) =>
         set((s) => ({
           molecule,
