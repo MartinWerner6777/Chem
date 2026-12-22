@@ -1,43 +1,69 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Search } from 'lucide-react';
-import { autocomplete, detectQueryKind, type PubChemCompound, type QueryKind } from '../../lib/chem/pubchem';
-import { searchPubChem, loadCid } from './actions';
-import { Button, cx, Select } from '../../components/ui';
+import { autocomplete, detectQueryKind, type PubChemCompound } from '../../lib/chem/pubchem';
+import { EXAMPLE_MOLECULES } from '../../data/examples';
+import { loadCid, loadSmiles, searchPubChem } from './actions';
+import { Button, Note, cx, useDismiss } from '../../components/ui';
 import { useApp } from '../../store/app';
 import { Formula } from '../../components/Formula';
 
-export function SearchBar() {
+const KIND = { name: 'name', smiles: 'SMILES', formula: 'formula', inchikey: 'InChIKey', cid: 'PubChem number' } as const;
+
+/** One field for every way to name a compound. The kind of input is detected and shown. */
+export function SearchBar({ large, onLoaded }: { large?: boolean; onLoaded?: () => void }) {
   const [q, setQ] = useState('');
-  const [kind, setKind] = useState<'auto' | QueryKind>('auto');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<PubChemCompound[] | null>(null);
   const [suggest, setSuggest] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   const [sel, setSel] = useState(-1);
-  const toast = useApp((s) => s.toast);
   const intent = useApp((s) => s.intent);
   const consumeIntent = useApp((s) => s.consumeIntent);
   const box = useRef<HTMLDivElement>(null);
+  const request = useRef(0);
+  useDismiss(box, open, () => setOpen(false));
 
-  const run = async (query = q) => {
-    if (!query.trim()) return;
+  const act = async (fn: () => Promise<boolean>) => {
+    ++request.current;
     setBusy(true);
+    setError(null);
     setSuggest([]);
     try {
-      const r = await searchPubChem(query, kind === 'auto' ? undefined : kind);
-      if (r.length === 1) {
-        await loadCid(r[0].cid);
+      if (await fn()) {
+        setQ('');
         setResults(null);
         setOpen(false);
-      } else {
-        setResults(r);
-        setOpen(true);
+        onLoaded?.();
       }
     } catch (e) {
-      toast((e as Error).message, 'err');
+      const offline = e instanceof TypeError; // fetch rejects with TypeError when the network fails
+      setError(offline ? 'PubChem cannot be reached. A SMILES still works offline.' : `${(e as Error).message}. Check the spelling or try another identifier.`);
     } finally {
       setBusy(false);
     }
+  };
+
+  const run = (query: string) => {
+    const s = query.trim();
+    if (!s) return;
+    void act(async () => {
+      const example = EXAMPLE_MOLECULES.find((m) => m.name.toLowerCase() === s.toLowerCase());
+      if (example || detectQueryKind(s) === 'smiles') {
+        // PubChem enriches in the background, the structure is there at once
+        const loading = loadSmiles(example?.smiles ?? s, example?.name, example ? 'example' : 'smiles');
+        await (example ? Promise.race([loading, new Promise((r) => setTimeout(r, 400))]) : loading);
+        return true;
+      }
+      const r = await searchPubChem(s);
+      if (r.length === 1) {
+        await loadCid(r[0].cid);
+        return true;
+      }
+      setResults(r);
+      setOpen(true);
+      return false;
+    });
   };
 
   useEffect(() => {
@@ -49,92 +75,72 @@ export function SearchBar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intent]);
 
-  // autocomplete for names
-  useEffect(() => {
-    const k = kind === 'auto' ? detectQueryKind(q) : kind;
-    if (k !== 'name' || q.trim().length < 3) {
-      setSuggest([]);
-      return;
-    }
-    const t = setTimeout(() => {
-      autocomplete(q)
+  const onType = (v: string) => {
+    setQ(v);
+    setResults(null);
+    setError(null);
+    setSel(-1);
+    const my = ++request.current;
+    if (v.trim().length < 3 || detectQueryKind(v) !== 'name') return setSuggest([]);
+    setTimeout(() => {
+      if (my !== request.current) return;
+      autocomplete(v)
         .then((s) => {
+          if (my !== request.current) return;
           setSuggest(s);
-          setSel(-1);
           setOpen(true);
         })
         .catch(() => setSuggest([]));
-    }, 350);
-    return () => clearTimeout(t);
-  }, [q, kind]);
+    }, 300);
+  };
 
-  useEffect(() => {
-    const close = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, []);
-
-  const detected = kind === 'auto' && q.trim() ? detectQueryKind(q) : null;
+  const kind = q.trim() ? detectQueryKind(q) : null;
+  const row = 'control flex min-h-10 w-full items-center gap-4 rounded-md px-3 text-left hover:bg-hover';
 
   return (
-    <div ref={box} className="relative flex min-w-0 flex-1 items-center gap-1.5">
-      <div className="relative min-w-0 flex-1">
-        <Search size={13} className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-faint" />
-        <input
-          value={q}
-          onChange={(e) => { setQ(e.target.value); setResults(null); }}
-          onFocus={() => setOpen(true)}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowDown' && suggest.length) { e.preventDefault(); setSel((s) => Math.min(s + 1, suggest.length - 1)); }
-            else if (e.key === 'ArrowUp' && suggest.length) { e.preventDefault(); setSel((s) => Math.max(s - 1, -1)); }
-            else if (e.key === 'Enter') {
-              const v = sel >= 0 && suggest[sel] ? suggest[sel] : q;
-              setQ(v);
-              run(v);
-            } else if (e.key === 'Escape') setOpen(false);
-          }}
-          placeholder="Search PubChem by name, formula, SMILES, InChIKey or CID"
-          className="h-8 w-full rounded-md border border-line bg-bg pr-20 pl-7 text-[12.5px] placeholder:text-faint focus:border-accent/60 focus:outline-none"
-          spellCheck={false}
-          aria-label="PubChem search"
-        />
-        {detected && <span className="absolute top-1/2 right-2 -translate-y-1/2 rounded border border-line px-1 font-mono text-[10px] text-faint">{detected}</span>}
-        {open && (suggest.length > 0 || (results && results.length > 0)) && (
-          <div className="absolute top-9 right-0 left-0 z-30 max-h-80 overflow-auto rounded-md border border-line-strong bg-panel p-1 shadow-xl shadow-black/40">
+    <div>
+      <form ref={box as never} className="relative flex gap-2" role="search" onSubmit={(e) => { e.preventDefault(); run(sel >= 0 && suggest[sel] ? suggest[sel] : q); }}>
+        <div className="relative min-w-0 flex-1">
+          <Search size={large ? 19 : 16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" aria-hidden />
+          <input
+            id="compound-search"
+            value={q}
+            onChange={(e) => onType(e.target.value)}
+            onFocus={() => setOpen(true)}
+            onKeyDown={(e) => {
+              if (!suggest.length) return;
+              if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(s + 1, suggest.length - 1)); }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(s - 1, -1)); }
+            }}
+            placeholder="Name, formula, SMILES or InChIKey"
+            className={cx('control w-full rounded-md border border-control bg-panel hover:border-fg focus:border-accent focus:outline-2 focus:-outline-offset-1 focus:outline-accent', large ? 'h-12 pr-32 pl-10 text-lg' : 'h-9 pr-28 pl-9 text-base')}
+            spellCheck={false}
+            autoComplete="off"
+            aria-label="Find a compound"
+          />
+          {kind && <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-muted">{KIND[kind]}</span>}
+        </div>
+        <Button variant="primary" type="submit" className={large ? 'h-12 px-6 text-lg' : undefined} disabled={busy || !q.trim()} icon={busy ? <Loader2 size={16} className="animate-spin" /> : undefined}>
+          Find
+        </Button>
+        {open && (suggest.length > 0 || results) && (
+          <div className="enter absolute top-full right-0 left-0 z-30 mt-1 max-h-80 overflow-auto rounded-lg border border-line bg-panel p-1 shadow-pop">
             {results
               ? results.map((r) => (
-                  <button
-                    key={r.cid}
-                    onClick={async () => { setOpen(false); setBusy(true); try { await loadCid(r.cid); } catch (e) { toast((e as Error).message, 'err'); } finally { setBusy(false); } }}
-                    className="flex w-full items-center gap-3 rounded px-2 py-1.5 text-left hover:bg-hover"
-                  >
-                    <span className="w-14 shrink-0 font-mono text-[11px] text-faint">{r.cid}</span>
-                    <span className="min-w-0 flex-1 truncate">{r.title}</span>
-                    <span className="text-muted"><Formula f={r.formula} /></span>
-                    <span className="tabular w-16 text-right font-mono text-[11px] text-faint">{r.mw.toFixed(2)}</span>
+                  <button key={r.cid} type="button" onClick={() => act(async () => { await loadCid(r.cid); return true; })} className={row}>
+                    <span className="min-w-0 flex-1 truncate font-medium">{r.title}</span>
+                    <Formula f={r.formula} className="text-muted" />
+                    <span className="w-24 text-right text-muted">{r.mw.toFixed(2)} g/mol</span>
                   </button>
                 ))
               : suggest.map((s, i) => (
-                  <button key={s} onMouseDown={(e) => e.preventDefault()} onClick={() => { setQ(s); run(s); }} className={cx('block w-full truncate rounded px-2 py-1 text-left', i === sel ? 'bg-hover text-fg' : 'text-muted hover:bg-hover')}>
-                    {s}
-                  </button>
+                  <button key={s} type="button" onClick={() => run(s)} className={cx(row, i === sel && 'bg-accent-soft')}>{s}</button>
                 ))}
           </div>
         )}
-      </div>
-      <Select value={kind} onChange={(e) => setKind(e.target.value as 'auto' | QueryKind)} aria-label="Query type" className="h-8">
-        <option value="auto">Auto</option>
-        <option value="name">Name</option>
-        <option value="formula">Formula</option>
-        <option value="smiles">SMILES</option>
-        <option value="inchikey">InChIKey</option>
-        <option value="cid">CID</option>
-      </Select>
-      <Button variant="primary" className="h-8" onClick={() => run()} disabled={busy} icon={busy ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}>
-        Search
-      </Button>
+      </form>
+      {error && <div className="mt-2"><Note tone="err">{error}</Note></div>}
+      {large && !error && <p className="mt-2 text-sm text-muted">Names and formulas are looked up on PubChem (NIH, USA). A pasted SMILES is read in your browser and not sent.</p>}
     </div>
   );
 }

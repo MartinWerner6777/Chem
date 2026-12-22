@@ -1,11 +1,18 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="ChemLab Studio. Molecular visualization, lab setup design, spectroscopy and computational chemistry in the browser." />
-    <title>ChemLab Studio</title>
+    <meta name="description" content="Structures, properties, spectra, lab calculations and apparatus drawings in one workspace. Everything is calculated in the browser." />
+    <title>CHEMLAB X</title>
+    <script>
+      // Set the theme before the first paint
+      try {
+        var saved = JSON.parse(localStorage.getItem('chemlab-app') || '{}');
+        if (saved.version === 1 && saved.state.theme === 'dark') document.documentElement.dataset.theme = 'dark';
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

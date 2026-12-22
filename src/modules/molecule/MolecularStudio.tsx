@@ -1,66 +1,50 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { Atom, Beaker, Calculator, Download, ExternalLink, FlaskConical, History, Loader2, Sparkles } from 'lucide-react';
-import { useApp } from '../../store/app';
+import { Download, ExternalLink, Loader2, PenLine } from 'lucide-react';
+import { useApp, type ActiveMolecule, type ModuleId } from '../../store/app';
 import { useRDKit } from './useRDKit';
-import { loadSmiles } from './actions';
+import { loadSmiles, lookup } from './actions';
 import { SearchBar } from './SearchBar';
-import { Viewer3D } from './Viewer3D';
-import { molSvg, molblock2D, canonicalSmiles, countMatches } from '../../lib/chem/rdkit';
+import { molSvg, molblock2D, canonicalSmiles, countMatches, computeDescriptors } from '../../lib/chem/rdkit';
 import { FUNCTIONAL_GROUPS } from '../../lib/chem/functionalGroups';
 import { pubchemUrl } from '../../lib/chem/pubchem';
 import { rdkitSnippet } from '../../lib/chem/python';
 import { EXAMPLE_MOLECULES } from '../../data/examples';
-import { Badge, Button, CopyButton, Empty, Input, Loading, Panel, Select, SoftBoundary, Stat, Tabs, cx, downloadBlob } from '../../components/ui';
+import { Boundary, Button, CopyButton, Dialog, Empty, Fact, Input, Loading, Menu, Section, Segmented, Suggestions, cx, downloadBlob } from '../../components/ui';
 import { Formula } from '../../components/Formula';
 
 const Sketcher = lazy(() => import('./Sketcher'));
+const Viewer3D = lazy(() => import('./Viewer3D'));
+
+type View = 'both' | '2d' | '3d' | 'draw';
 
 export default function MolecularStudio() {
   const { R, error: rdError } = useRDKit();
-  const molecule = useApp((s) => s.molecule);
-  const history = useApp((s) => s.history);
-  const intent = useApp((s) => s.intent);
-  const consumeIntent = useApp((s) => s.consumeIntent);
-  const toast = useApp((s) => s.toast);
-  const [view2d, setView2d] = useState<'editor' | 'depiction'>('editor');
-  const [smilesInput, setSmilesInput] = useState('');
+  const { molecule, intent, consumeIntent, toast } = useApp();
+  const [view, setView] = useState<View>(() => (window.innerWidth >= 1280 ? 'both' : '2d'));
   const [highlight, setHighlight] = useState<string | undefined>();
-  const pngRef = useRef<(() => string) | null>(null);
+  const png = useRef<(() => string) | null>(null);
 
-  // First load or intents from the command palette
   useEffect(() => {
-    if (!R) return;
     const i = consumeIntent('smiles');
-    if (i) {
-      loadSmiles(i.smiles, i.name, 'example').catch((e) => toast(e.message, 'err'));
-    } else if (!useApp.getState().molecule) {
-      loadSmiles(EXAMPLE_MOLECULES[0].smiles, EXAMPLE_MOLECULES[0].name, 'example').catch(() => undefined);
-    } else if (useApp.getState().molecule && useApp.getState().molecule!.sdf3d === undefined) {
-      // restored from storage without 3D data
-      const m = useApp.getState().molecule!;
-      loadSmiles(m.smiles, m.name, m.source === 'pubchem' ? 'smiles' : (m.source as 'smiles'), true).catch(() => undefined);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [R, intent]);
+    if (i) loadSmiles(i.smiles, i.name, 'example').catch((e: Error) => toast(e.message, 'err'));
+  }, [intent, consumeIntent, toast]);
 
+  // The 3D model is not stored, so a compound from the last visit fetches it again.
+  // Structures that were never on PubChem stay local.
   useEffect(() => {
-    if (molecule) setSmilesInput(molecule.smiles);
-    setHighlight(undefined);
-  }, [molecule?.smiles]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const flatMol = useMemo(() => {
-    if (!R || !molecule || molecule.sdf3d) return null;
-    try {
-      return molblock2D(R, molecule.smiles);
-    } catch {
-      return null;
+    const m = useApp.getState().molecule;
+    if (m && m.lookup === undefined) {
+      if (m.cid || m.source === 'example') void lookup();
+      else useApp.getState().patchMolecule({ lookup: 'not-asked' });
     }
-  }, [R, molecule]);
+  }, [molecule?.smiles]);
+
+  useEffect(() => setHighlight(undefined), [molecule?.smiles]);
 
   const svg = useMemo(() => {
     if (!R || !molecule) return '';
     try {
-      return molSvg(R, molecule.smiles, 520, 380, highlight);
+      return molSvg(R, molecule.smiles, 560, 440, highlight);
     } catch {
       return '';
     }
@@ -81,118 +65,117 @@ export default function MolecularStudio() {
     if (!R) return;
     try {
       const can = canonicalSmiles(R, s);
-      if (can === useApp.getState().molecule?.smiles) return;
-      loadSmiles(can, undefined, 'sketch').catch((e) => toast(e.message, 'err'));
+      if (can !== useApp.getState().molecule?.smiles) loadSmiles(can, undefined, 'sketch').catch((e: Error) => toast(e.message, 'err'));
     } catch {
       /* intermediate drawing states can be invalid */
     }
   };
 
-  const loading3d = molecule && molecule.sdf3d === undefined;
+  const formula = molecule?.descriptors?.formula ?? molecule?.pubchem?.formula;
+  const mw = molecule?.descriptors?.mw ?? molecule?.pubchem?.mw;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-        <SearchBar />
-        <Select
-          className="h-8 max-w-40"
-          value=""
-          onChange={(e) => {
-            const ex = [...EXAMPLE_MOLECULES, ...history].find((m) => m.smiles === e.target.value);
-            if (ex) loadSmiles(ex.smiles, ex.name, 'example').catch((er) => toast(er.message, 'err'));
-          }}
-          aria-label="Examples and history"
-        >
-          <option value="">Examples…</option>
-          <optgroup label="Examples">
-            {EXAMPLE_MOLECULES.map((m) => <option key={m.name} value={m.smiles}>{m.name}</option>)}
-          </optgroup>
-          {history.length > 0 && (
-            <optgroup label="Recent">
-              {history.filter((h) => !EXAMPLE_MOLECULES.some((e) => e.smiles === h.smiles)).map((m) => <option key={m.smiles} value={m.smiles}>{m.name}</option>)}
-            </optgroup>
-          )}
-        </Select>
-      </div>
-
-      <div className="grid min-h-0 flex-1 gap-3 overflow-auto p-3 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_310px] xl:overflow-hidden">
-        <Panel
-          className="min-h-[480px] xl:min-h-0"
-          bodyClass="relative min-h-0 flex-1 flex flex-col"
-          title={<span className="flex items-center gap-2"><Atom size={13} className="text-accent" />2D structure</span>}
-          actions={<Tabs value={view2d} onChange={setView2d} items={[{ id: 'editor', label: 'Editor' }, { id: 'depiction', label: 'Depiction' }]} />}
-        >
-          <form
-            className="flex shrink-0 items-center gap-1.5 border-b border-line px-2 py-1.5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (smilesInput.trim()) loadSmiles(smilesInput.trim(), undefined, 'smiles').catch((er) => toast(er.message, 'err'));
-            }}
-          >
-            <span className="font-mono text-[10.5px] text-faint">SMILES</span>
-            <Input value={smilesInput} onChange={(e) => setSmilesInput(e.target.value)} className="h-6 font-mono text-[11.5px]" spellCheck={false} aria-label="SMILES" />
-            <Button size="sm" type="submit">Load</Button>
-            {molecule && <CopyButton text={molecule.smiles} />}
-          </form>
-          <div className="relative min-h-0 flex-1">
-            {rdError && <Empty title="RDKit failed to load" hint={rdError} />}
-            {view2d === 'editor' ? (
-              <SoftBoundary label="Ketcher editor">
-                <Suspense fallback={<Loading label="Loading Ketcher editor" />}>
-                  <Sketcher smiles={molecule && molecule.source !== 'sketch' ? molecule.smiles : null} onChange={onSketch} onError={(m) => toast(m, 'err')} />
-                </Suspense>
-              </SoftBoundary>
+    <div className="flex h-full flex-col overflow-y-auto lg:overflow-hidden">
+      <div className="shrink-0 border-b border-line px-4 py-3 md:px-6"><SearchBar /></div>
+      {rdError && <Empty title="The chemistry engine did not load" hint={rdError}><Button onClick={() => location.reload()}>Reload the page</Button></Empty>}
+      {!rdError && !molecule && view !== 'draw' && (
+        <Empty title="No compound yet" hint="Search above, draw a structure or begin with an example.">
+          <Button variant="primary" icon={<PenLine size={16} />} onClick={() => setView('draw')}>Draw a structure</Button>
+          <div className="mt-2 w-full"><div className="flex justify-center"><Suggestions label="Examples" items={EXAMPLE_MOLECULES.slice(0, 4).map((m) => ({ label: m.name, value: m.smiles }))} onPick={(s) => loadSmiles(s, undefined, 'example')} /></div></div>
+        </Empty>
+      )}
+      {!rdError && (molecule || view === 'draw') && (
+        <div className={cx('min-h-0 flex-1 lg:grid', view !== 'draw' && 'lg:grid-cols-[minmax(0,1fr)_340px]')}>
+          <div className="flex min-h-0 flex-col">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-4 pt-5 pb-3 md:px-6">
+              <div className="min-w-0">
+                {molecule ? <Name molecule={molecule} /> : <h1 className="text-2xl font-semibold tracking-tight">New structure</h1>}
+                {formula && <p className="text-lg text-muted"><Formula f={formula} />{mw && <span className="ml-4">{mw.toFixed(2)} g/mol</span>}</p>}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Segmented<View>
+                  label="View"
+                  value={view}
+                  onChange={setView}
+                  items={[...(window.innerWidth >= 1024 ? [{ id: 'both' as const, label: 'Both' }] : []), { id: '2d', label: '2D' }, { id: '3d', label: '3D' }, { id: 'draw', label: 'Draw' }]}
+                />
+                {molecule && <ExportMenu molecule={molecule} svg={svg} png={png} />}
+              </div>
+            </div>
+            {view === 'draw' ? (
+              <div className="h-[70vh] min-h-[420px] shrink-0 border-t border-line lg:h-auto lg:min-h-0 lg:flex-1 lg:shrink">
+                <Boundary label="The structure editor">
+                  <Suspense fallback={<Loading label="Loading the structure editor, about 7 MB on first use" />}>
+                    <Sketcher smiles={molecule && molecule.source !== 'sketch' ? molecule.smiles : null} onChange={onSketch} onError={(m) => toast(m, 'err')} />
+                  </Suspense>
+                </Boundary>
+              </div>
             ) : (
-              <div className="flex h-full flex-col">
-                <div className="mol-svg flex min-h-0 flex-1 items-center justify-center p-2 [&_svg]:max-h-full [&_svg]:max-w-full" dangerouslySetInnerHTML={{ __html: svg }} />
-                {groups.length > 0 && (
-                  <div className="flex shrink-0 flex-wrap gap-1 border-t border-line p-2">
-                    <span className="mr-1 text-[11px] text-faint">Highlight</span>
-                    {groups.map(({ g, n }) => (
-                      <button key={g.id} onClick={() => setHighlight(highlight === g.smarts ? undefined : g.smarts)} className={cx('rounded border px-1.5 text-[11px]', highlight === g.smarts ? 'border-accent/60 text-accent' : 'border-line text-muted hover:text-fg')}>
-                        {g.name} {n > 1 && <span className="text-faint">×{n}</span>}
-                      </button>
-                    ))}
+              <div className={cx('min-h-0 flex-1', view === 'both' && 'grid grid-cols-2 divide-x divide-line border-t border-line')}>
+                {view !== '3d' && (
+                  <div className="relative h-[46vh] min-h-72 lg:h-full">
+                    {!R && <Loading label="Drawing the structure" />}
+                    <div role="img" aria-label={`Structure of ${molecule?.name}`} className="mol-svg absolute inset-4 flex items-center justify-center [&_svg]:h-full [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: svg }} />
                   </div>
                 )}
+                {view !== '2d' && molecule && <div className="h-[56vh] min-h-80 lg:h-full lg:min-h-0"><Model molecule={molecule} png={png} /></div>}
               </div>
             )}
           </div>
-        </Panel>
-
-        <Panel
-          className="min-h-[420px] xl:min-h-0"
-          bodyClass="min-h-0 flex-1"
-          title={<span className="flex items-center gap-2"><Beaker size={13} className="text-accent" />3D viewer {molecule?.sdf3d && <Badge tone="ok">PubChem conformer</Badge>}{loading3d && <Loader2 size={12} className="animate-spin text-faint" />}</span>}
-        >
-          <Viewer3D data={molecule?.sdf3d ?? flatMol} format={molecule?.sdf3d ? 'sdf' : 'mol'} flat={!molecule?.sdf3d && !!flatMol && molecule?.sdf3d === null} onViewer={(f) => (pngRef.current = f)} />
-        </Panel>
-
-        <PropertiesPanel svg={svg} pngRef={pngRef} groups={groups} />
-      </div>
+          {molecule && view !== 'draw' && <Facts molecule={molecule} groups={groups} highlight={highlight} setHighlight={setHighlight} />}
+        </div>
+      )}
     </div>
   );
 }
 
-function PropertiesPanel({ svg, pngRef, groups }: { svg: string; pngRef: React.MutableRefObject<(() => string) | null>; groups: { g: (typeof FUNCTIONAL_GROUPS)[number]; n: number }[] }) {
-  const { molecule, setModule, sendToStoich, sendLabel, toast } = useApp();
-  const { R } = useRDKit();
-  const [tab, setTab] = useState<'props' | 'groups' | 'export'>('props');
-  if (!molecule) return <Panel title="Properties"><Empty icon={<History size={20} />} title="No molecule" hint="Search PubChem, load an example, or start drawing." /></Panel>;
-  const d = molecule.descriptors;
-  const pc = molecule.pubchem;
-  const fname = (molecule.name || 'molecule').replace(/[^\w-]+/g, '_');
+/** Drawn structures start with their formula as name, so the name can be changed in place. */
+function Name({ molecule }: { molecule: ActiveMolecule }) {
+  const [editing, setEditing] = useState(false);
+  const rename = useApp((s) => s.renameMolecule);
+  return (
+    <div className="flex items-center gap-1">
+      <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight">{molecule.name === molecule.descriptors?.formula ? <Formula f={molecule.name} /> : molecule.name}</h1>
+      <Button size="icon" variant="ghost" className="h-8 w-8 text-muted" title="Rename" icon={<PenLine size={15} />} onClick={() => setEditing(true)} />
+      {editing && (
+        <Dialog title="Rename compound" onClose={() => setEditing(false)}>
+          <form onSubmit={(e) => { e.preventDefault(); const v = String(new FormData(e.currentTarget).get('name')).trim(); if (v) rename(v); setEditing(false); }}>
+            <Input name="name" autoFocus defaultValue={molecule.name} aria-label="Name" />
+            <div className="mt-4 flex justify-end gap-2"><Button onClick={() => setEditing(false)}>Cancel</Button><Button type="submit" variant="primary">Rename</Button></div>
+          </form>
+        </Dialog>
+      )}
+    </div>
+  );
+}
 
-  const exportSdf = () => {
-    const data = molecule.sdf3d ?? (R ? molblock2D(R, molecule.smiles) + '\n$$$$\n' : '');
-    downloadBlob(data, `${fname}.sdf`, 'chemical/x-mdl-sdfile');
-  };
-  const exportMol = () => R && downloadBlob(molblock2D(R, molecule.smiles), `${fname}.mol`, 'chemical/x-mdl-molfile');
-  const exportSvg = () => downloadBlob(svg, `${fname}.svg`, 'image/svg+xml');
-  const exportPng2D = async () => {
+function Model({ molecule, png }: { molecule: ActiveMolecule; png: React.RefObject<(() => string) | null> }) {
+  if (molecule.sdf3d)
+    return (
+      <Boundary label="The 3D view">
+        <Suspense fallback={<Loading label="Loading the 3D view" />}><Viewer3D data={molecule.sdf3d} onViewer={(f) => (png.current = f)} /></Suspense>
+      </Boundary>
+    );
+  switch (molecule.lookup) {
+    case 'not-asked':
+      return <Empty title="No 3D model yet" hint="PubChem can provide one if it knows this structure. This sends the structure to the NIH in the USA, so leave it out for unpublished work."><Button variant="primary" onClick={() => void lookup()}>Look up on PubChem</Button></Empty>;
+    case 'failed':
+      return <Empty title="PubChem cannot be reached" hint="The 3D model comes from there. Everything else works without it."><Button onClick={() => void lookup()}>Try again</Button></Empty>;
+    case 'none':
+    case 'found':
+      return <Empty title="No 3D model available" hint={molecule.lookup === 'none' ? 'PubChem does not know this structure.' : 'PubChem has no 3D conformer for this compound. Large molecules, salts and mixtures often lack one.'} />;
+    default:
+      return <Loading label="Fetching the 3D model" />;
+  }
+}
+
+function ExportMenu({ molecule, svg, png }: { molecule: ActiveMolecule; svg: string; png: React.RefObject<(() => string) | null> }) {
+  const { R } = useRDKit();
+  const toast = useApp((s) => s.toast);
+  const file = (molecule.name || 'molecule').replace(/[^\w-]+/g, '_');
+  const png2D = async () => {
     const img = new Image();
-    const text = svg.replace(/<rect[^>]*style='opacity:1.0;fill:#FFFFFF[^>]*><\/rect>/, '');
-    img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(text)));
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     await img.decode();
     const c = document.createElement('canvas');
     c.width = img.width * 3;
@@ -201,127 +184,109 @@ function PropertiesPanel({ svg, pngRef, groups }: { svg: string; pngRef: React.M
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.drawImage(img, 0, 0, c.width, c.height);
-    c.toBlob((b) => b && downloadBlob(b, `${fname}-2d.png`, 'image/png'));
+    c.toBlob((b) => b && downloadBlob(b, `${file}-2d.png`, 'image/png'));
   };
-  const exportPng3D = () => {
-    const uri = pngRef.current?.();
-    if (!uri) return toast('3D viewer not ready', 'err');
-    const a = document.createElement('a');
-    a.href = uri;
-    a.download = `${fname}-3d.png`;
-    a.click();
+  const png3D = async () => {
+    const uri = png.current?.();
+    if (!uri) return toast('Open the 3D view first', 'info');
+    downloadBlob(await (await fetch(uri)).blob(), `${file}-3d.png`, 'image/png');
   };
-
   return (
-    <Panel
-      className="min-h-[420px] xl:min-h-0"
-      bodyClass="min-h-0 flex-1 overflow-y-auto p-3"
-      title={
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate">{molecule.name}</span>
-        </span>
-      }
-      actions={<Tabs value={tab} onChange={setTab} items={[{ id: 'props', label: 'Data' }, { id: 'groups', label: 'Groups' }, { id: 'export', label: 'Export' }]} />}
-    >
-      {tab === 'props' && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[17px]">{d ? <Formula f={d.formula} /> : pc ? <Formula f={pc.formula} /> : null}</span>
-            {molecule.cid && (
-              <a href={pubchemUrl(molecule.cid)} target="_blank" rel="noreferrer" className="flex items-center gap-1 font-mono text-[11px] text-accent hover:underline">
-                CID {molecule.cid} <ExternalLink size={11} />
-              </a>
-            )}
-          </div>
-          {pc?.iupacName && <div className="text-[11.5px] break-words text-muted">{pc.iupacName}</div>}
-          <div>
-            <div className="mb-1 text-[10.5px] font-semibold tracking-wider text-faint uppercase">Physicochemical</div>
-            <Stat label="Molecular weight" value={(pc?.mw ?? d?.mw)?.toFixed(3) ?? '–'} unit="g/mol" />
-            <Stat label="Exact mass" value={(pc?.exactMass ?? d?.exactMass)?.toFixed(5) ?? '–'} unit="Da" />
-            {pc?.xlogp !== undefined && <Stat label="XLogP3 (PubChem)" value={pc.xlogp.toFixed(1)} />}
-            {d && <Stat label="Crippen logP (RDKit)" value={d.logP.toFixed(2)} />}
-            <Stat label="TPSA" value={(pc?.tpsa ?? d?.tpsa)?.toFixed(1) ?? '–'} unit="Å²" />
-            <Stat label="H-bond donors" value={pc?.hbd ?? d?.hbd ?? '–'} />
-            <Stat label="H-bond acceptors" value={pc?.hba ?? d?.hba ?? '–'} />
-            <Stat label="Rotatable bonds" value={pc?.rotatable ?? d?.rotatableBonds ?? '–'} />
-            {pc?.complexity !== undefined && <Stat label="Complexity" value={pc.complexity} />}
-            {d && <Stat label="ESOL log S" value={d.logS.toFixed(2)} unit="mol/L" />}
-            {d && <Stat label="Lipinski" value={d.lipinskiViolations === 0 ? 'pass' : `${d.lipinskiViolations} violation${d.lipinskiViolations > 1 ? 's' : ''}`} tone={d.druglike ? 'ok' : 'err'} />}
-          </div>
-          <div>
-            <div className="mb-1 text-[10.5px] font-semibold tracking-wider text-faint uppercase">Identifiers</div>
-            <Ident label="SMILES" value={molecule.smiles} />
-            {pc?.smiles && pc.smiles !== molecule.smiles && <Ident label="PubChem SMILES" value={pc.smiles} />}
-            <Ident label="InChIKey" value={pc?.inchikey || d?.inchikey || ''} />
-            <Ident label="InChI" value={pc?.inchi || d?.inchi || ''} />
-          </div>
-          <div>
-            <div className="mb-1 text-[10.5px] font-semibold tracking-wider text-faint uppercase">Send to</div>
-            <div className="grid grid-cols-2 gap-1">
-              <Button size="sm" icon={<Sparkles size={12} />} onClick={() => setModule('predict')}>PyMolPredict</Button>
-              <Button size="sm" icon={<Calculator size={12} />} onClick={() => d && sendToStoich(d.formula.replace(/[+-]\d*$/, ''), d.mw)}>Stoichiometry</Button>
-              <Button size="sm" icon={<FlaskConical size={12} />} onClick={() => { sendLabel(molecule.name); toast(`Label “${molecule.name}” added to Lab Designer`, 'ok'); }}>Lab label</Button>
-            </div>
-          </div>
-          <p className="text-[11px] text-faint">Source {molecule.source === 'pubchem' ? 'PubChem' : molecule.source}. Descriptors computed locally with RDKit {molecule.cid ? 'and cross-checked against PubChem' : ''}.</p>
-        </div>
-      )}
-      {tab === 'groups' && (
-        <div className="space-y-2">
-          {groups.length === 0 && <p className="text-muted">No functional groups from the library matched.</p>}
-          {groups.map(({ g, n }) => (
-            <div key={g.id} className="rounded-md border border-line p-2">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">{g.name}</span>
-                <Badge>×{n}</Badge>
-              </div>
-              <div className="mt-1 space-y-0.5">
-                {g.ir.map((b, i) => (
-                  <div key={i} className="flex justify-between text-[11.5px]">
-                    <span className="text-muted">{b.label}</span>
-                    <span className="tabular font-mono">{b.min}–{b.max} cm⁻¹</span>
-                  </div>
-                ))}
-                {g.hnmr && <div className="flex justify-between text-[11.5px]"><span className="text-muted">¹H NMR</span><span className="tabular font-mono">{g.hnmr[0]}–{g.hnmr[1]} ppm</span></div>}
-              </div>
-              <div className="mt-1 truncate font-mono text-[10.5px] text-faint" title={g.smarts}>{g.smarts}</div>
-            </div>
-          ))}
-          {groups.length > 0 && <p className="text-[11px] text-faint">These bands are overlaid in SpectraMatch when this molecule is active.</p>}
-        </div>
-      )}
-      {tab === 'export' && (
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-1">
-            <Button size="sm" icon={<Download size={12} />} onClick={exportPng2D}>PNG 2D</Button>
-            <Button size="sm" icon={<Download size={12} />} onClick={exportSvg}>SVG 2D</Button>
-            <Button size="sm" icon={<Download size={12} />} onClick={exportPng3D}>PNG 3D</Button>
-            <Button size="sm" icon={<Download size={12} />} onClick={exportSdf}>SDF {molecule.sdf3d ? '3D' : '2D'}</Button>
-            <Button size="sm" icon={<Download size={12} />} onClick={exportMol}>MOL</Button>
-            <Button size="sm" icon={<Download size={12} />} onClick={() => downloadBlob(JSON.stringify({ name: molecule.name, cid: molecule.cid, smiles: molecule.smiles, descriptors: d, pubchem: pc }, null, 2), `${fname}.json`, 'application/json')}>JSON</Button>
-          </div>
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <span className="text-[10.5px] font-semibold tracking-wider text-faint uppercase">Python / RDKit</span>
-              <CopyButton text={rdkitSnippet([molecule.smiles])} label="Copy" />
-            </div>
-            <pre className="max-h-72 overflow-auto rounded-md border border-line bg-bg p-2 font-mono text-[10.5px] leading-relaxed text-muted">{rdkitSnippet([molecule.smiles])}</pre>
-          </div>
-        </div>
-      )}
-    </Panel>
+    <Menu
+      label="Export"
+      icon={<Download size={16} />}
+      items={[
+        { label: 'Drawing', hint: 'PNG', onSelect: () => void png2D(), disabled: !svg },
+        { label: 'Drawing', hint: 'SVG', onSelect: () => downloadBlob(svg, `${file}.svg`, 'image/svg+xml'), disabled: !svg },
+        { label: '3D view', hint: 'PNG', onSelect: () => void png3D(), disabled: !molecule.sdf3d },
+        { label: '3D structure', hint: 'SDF', onSelect: () => downloadBlob(molecule.sdf3d!, `${file}-3d.sdf`, 'chemical/x-mdl-sdfile'), disabled: !molecule.sdf3d },
+        { label: '2D structure', hint: 'MOL', onSelect: () => R && downloadBlob(molblock2D(R, molecule.smiles), `${file}.mol`, 'chemical/x-mdl-molfile'), disabled: !R },
+        { label: 'All data', hint: 'JSON', onSelect: () => downloadBlob(JSON.stringify({ name: molecule.name, cid: molecule.cid, smiles: molecule.smiles, descriptors: molecule.descriptors, pubchem: molecule.pubchem }, null, 2), `${file}.json`, 'application/json') },
+        { label: 'RDKit script', hint: 'Python', onSelect: () => downloadBlob(rdkitSnippet([molecule.smiles]), `${file}.py`, 'text/x-python') },
+      ]}
+    />
   );
 }
 
-function Ident({ label, value }: { label: string; value: string }) {
+type GroupHit = { g: (typeof FUNCTIONAL_GROUPS)[number]; n: number };
+
+function Facts({ molecule, groups, highlight, setHighlight }: { molecule: ActiveMolecule; groups: GroupHit[]; highlight?: string; setHighlight: (s?: string) => void }) {
+  const { setModule, sendToStoich, sendLabel } = useApp();
+  const { R } = useRDKit();
+  // Descriptors of a compound restored from an older version are calculated again
+  const d = useMemo(() => {
+    if (molecule.descriptors || !R) return molecule.descriptors;
+    try {
+      return computeDescriptors(R, molecule.smiles);
+    } catch {
+      return undefined;
+    }
+  }, [R, molecule]);
+  const pc = molecule.pubchem;
+  const next: { label: string; run: () => void; module?: ModuleId }[] = [
+    { label: 'See all properties', run: () => setModule('predict') },
+    { label: 'Compare with a spectrum', run: () => setModule('spectra') },
+    ...(d ? [{ label: 'Prepare a solution', run: () => sendToStoich(d.formula.replace(/\^?\d*[+-]$/, ''), d.mw) }] : []),
+    { label: 'Label the apparatus with it', run: () => sendLabel(molecule.name) },
+  ];
+  return (
+    <aside className="space-y-7 border-t border-line px-4 py-5 md:px-6 lg:overflow-y-auto lg:border-t-0 lg:border-l">
+      <Section title="Key facts">
+        <dl>
+          <Fact label="Molar mass" value={(pc?.mw ?? d?.mw)?.toFixed(3) ?? 'unknown'} unit="g/mol" />
+          {d && <Fact label="Lipophilicity, logP" value={d.logP.toFixed(2)} />}
+          {d && <Fact label="Solubility in water" value={d.solubilityClass.toLowerCase()} />}
+          <Fact label="Polar surface area" value={(pc?.tpsa ?? d?.tpsa)?.toFixed(1) ?? 'unknown'} unit="Å²" />
+          <Fact label="H-bond donors, acceptors" value={`${pc?.hbd ?? d?.hbd ?? '?'}, ${pc?.hba ?? d?.hba ?? '?'}`} />
+          {d && <Fact label="Rule of five" value={d.lipinskiViolations === 0 ? 'no violations' : `${d.lipinskiViolations} violated`} tone={d.druglike ? undefined : 'warn'} />}
+        </dl>
+      </Section>
+      {groups.length > 0 && (
+        <Section title="Functional groups" hint="Select one to mark it in the drawing">
+          <ul className="divide-y divide-line">
+            {groups.map(({ g, n }) => {
+              const on = highlight === g.smarts;
+              return (
+                <li key={g.id}>
+                  <button type="button" aria-pressed={on} onClick={() => setHighlight(on ? undefined : g.smarts)} className={cx('control flex min-h-9 w-full items-center justify-between text-left hover:text-accent', on && 'font-semibold text-accent')}>
+                    {g.name}<span className="text-muted">{n > 1 && `${n} times`}</span>
+                  </button>
+                  {on && (
+                    <div className="pb-2 text-sm text-muted">
+                      {g.ir.map((b) => <div key={b.label} className="flex justify-between gap-3"><span>{b.label}</span><span>{b.min}–{b.max} cm⁻¹</span></div>)}
+                      {g.hnmr && <div className="flex justify-between"><span>¹H NMR</span><span>{g.hnmr[0]}–{g.hnmr[1]} ppm</span></div>}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      )}
+      <Section title="Identifiers">
+        {pc?.iupacName && <Ident label="IUPAC name" value={pc.iupacName} />}
+        <Ident label="SMILES" value={molecule.smiles} mono />
+        <Ident label="InChIKey" value={pc?.inchikey || d?.inchikey || ''} mono />
+        <Ident label="InChI" value={pc?.inchi || d?.inchi || ''} mono />
+        {molecule.cid && <a href={pubchemUrl(molecule.cid)} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1.5 font-medium text-accent hover:underline">PubChem {molecule.cid} <ExternalLink size={14} aria-hidden /></a>}
+        {molecule.lookup === 'pending' && <p className="mt-2 flex items-center gap-2 text-sm text-muted"><Loader2 size={13} className="animate-spin" />Looking up on PubChem</p>}
+      </Section>
+      <Section title="Continue with this compound">
+        <ul>{next.map((n) => <li key={n.label}><button type="button" onClick={n.run} className="control min-h-8 text-left font-medium text-accent hover:underline">{n.label}</button></li>)}</ul>
+      </Section>
+    </aside>
+  );
+}
+
+function Ident({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   if (!value) return null;
   return (
-    <div className="group border-b border-line/70 py-1.5 last:border-0">
-      <div className="flex items-center justify-between">
-        <span className="text-muted">{label}</span>
-        <CopyButton text={value} />
+    <div className="flex items-start justify-between gap-2 border-b border-line py-1.5 last:border-0">
+      <div className="min-w-0">
+        <div className="text-sm text-muted">{label}</div>
+        <div className={cx('line-clamp-3 break-all', mono && 'font-mono text-sm')} title={value}>{value}</div>
       </div>
-      <div className="font-mono text-[11px] break-all text-fg">{value}</div>
+      <CopyButton text={value} title={`Copy ${label}`} />
     </div>
   );
 }

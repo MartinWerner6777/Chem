@@ -1,37 +1,36 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Calculator } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ELEMENTS, type ElementCategory, type ElementData } from '../../data/elements';
 import { useApp } from '../../store/app';
 import { viridis, textOn } from '../../lib/util/color';
 import { shellOccupancy } from '../../lib/chem/electrons';
-import { Button, cx, Panel, Select, Stat } from '../../components/ui';
+import { Button, Dialog, Fact, Page, Select, cx } from '../../components/ui';
 
 type Mode = 'category' | 'en' | 'radius' | 'ie' | 'ea' | 'mass' | 'density' | 'mp' | 'bp';
 
 const MODES: { id: Mode; label: string; unit: string; key?: keyof ElementData; log?: boolean }[] = [
-  { id: 'category', label: 'Category', unit: '' },
+  { id: 'category', label: 'Family', unit: '' },
   { id: 'en', label: 'Electronegativity (Pauling)', unit: '', key: 'en' },
-  { id: 'radius', label: 'Atomic radius (van der Waals)', unit: 'pm', key: 'radius' },
-  { id: 'ie', label: 'First ionization energy', unit: 'eV', key: 'ie' },
+  { id: 'radius', label: 'Van der Waals radius', unit: 'pm', key: 'radius' },
+  { id: 'ie', label: 'First ionisation energy', unit: 'eV', key: 'ie' },
   { id: 'ea', label: 'Electron affinity', unit: 'eV', key: 'ea' },
-  { id: 'mass', label: 'Atomic mass', unit: 'u', key: 'mass' },
+  { id: 'mass', label: 'Molar mass', unit: 'g/mol', key: 'mass' },
   { id: 'density', label: 'Density', unit: 'g/cm³', key: 'density', log: true },
   { id: 'mp', label: 'Melting point', unit: 'K', key: 'mp' },
   { id: 'bp', label: 'Boiling point', unit: 'K', key: 'bp' },
 ];
 
 export const CATEGORY_STYLE: Record<ElementCategory, { label: string; color: string }> = {
-  'alkali-metal': { label: 'Alkali metal', color: '#f97316' },
-  'alkaline-earth': { label: 'Alkaline earth', color: '#eab308' },
-  'transition-metal': { label: 'Transition metal', color: '#3b82f6' },
-  'post-transition': { label: 'Post-transition', color: '#14b8a6' },
-  metalloid: { label: 'Metalloid', color: '#22c55e' },
-  nonmetal: { label: 'Nonmetal', color: '#22d3ee' },
-  halogen: { label: 'Halogen', color: '#a78bfa' },
-  'noble-gas': { label: 'Noble gas', color: '#ec4899' },
-  lanthanide: { label: 'Lanthanide', color: '#f472b6' },
-  actinide: { label: 'Actinide', color: '#fb7185' },
-  unknown: { label: 'Unknown', color: '#64748b' },
+  'alkali-metal': { label: 'Alkali metal', color: '#c2562e' },
+  'alkaline-earth': { label: 'Alkaline earth', color: '#c08a1e' },
+  'transition-metal': { label: 'Transition metal', color: '#2f6db3' },
+  'post-transition': { label: 'Post-transition', color: '#5c8a9c' },
+  metalloid: { label: 'Metalloid', color: '#6f7f3a' },
+  nonmetal: { label: 'Nonmetal', color: '#2d8a63' },
+  halogen: { label: 'Halogen', color: '#7a5bb5' },
+  'noble-gas': { label: 'Noble gas', color: '#a3407f' },
+  lanthanide: { label: 'Lanthanide', color: '#8a6d4f' },
+  actinide: { label: 'Actinide', color: '#a65a62' },
+  unknown: { label: 'Unknown', color: '#7d8896' },
 };
 
 export default function PeriodicTable() {
@@ -60,102 +59,119 @@ export default function PeriodicTable() {
     if (mode === 'category') {
       const c = CATEGORY_STYLE[e.category].color;
       const dim = filter && filter !== e.category;
-      return { background: `color-mix(in srgb, ${c} ${dim ? 4 : 16}%, var(--c-panel))`, borderColor: `color-mix(in srgb, ${c} ${dim ? 10 : 45}%, transparent)`, color: dim ? 'var(--c-faint)' : undefined };
+      return { background: `color-mix(in srgb, ${c} ${dim ? 5 : 24}%, var(--c-panel))`, borderColor: `color-mix(in srgb, ${c} ${dim ? 15 : 60}%, transparent)`, color: dim ? 'var(--c-muted)' : undefined };
     }
     const v = e[def.key!] as number | null;
-    if (typeof v !== 'number' || !range) return { background: 'var(--c-panel)', color: 'var(--c-faint)' };
+    if (typeof v !== 'number' || !range) return { background: 'var(--c-panel)', color: 'var(--c-muted)' };
     const t = (range.tr(v) - range.tr(range.min)) / (range.tr(range.max) - range.tr(range.min) || 1);
     return { background: viridis(t), color: textOn(t), borderColor: 'transparent' };
   };
 
+  const cells = useRef<HTMLDivElement>(null);
+  const [sheet, setSheet] = useState(false);
   const focus = hover ?? selected;
 
+  // Arrow keys walk through the table like through a spreadsheet
+  const onKey = (e: React.KeyboardEvent) => {
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    let [col, row] = [selected.col + step[0], selected.row + step[1]];
+    while (col > 0 && col < 19 && row > 0 && row < 11) {
+      const hit = ELEMENTS.find((x) => x.col === col && x.row === row);
+      if (hit) {
+        setSelected(hit);
+        cells.current?.querySelector<HTMLButtonElement>(`[data-z="${hit.z}"]`)?.focus();
+        return;
+      }
+      col += step[0];
+      row += step[1];
+    }
+  };
+
+  const pick = (e: ElementData) => {
+    setSelected(e);
+    if (window.innerWidth < 1024) setSheet(true);
+  };
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-3 lg:flex-row">
-      <Panel
-        className="min-w-0 flex-1"
-        title="Periodic table"
-        actions={
-          <Select value={mode} onChange={(e) => setMode(e.target.value as Mode)} aria-label="Colour mode">
-            {MODES.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
+    <Page
+      title="Elements"
+      actions={
+        <label className="flex items-center gap-2">
+          <span className="text-muted">Colour by</span>
+          <Select value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
+            {MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
           </Select>
-        }
-      >
-        <div className="overflow-x-auto">
-          <div className="grid min-w-[760px] gap-[3px]" style={{ gridTemplateColumns: 'repeat(18, minmax(0, 1fr))', gridTemplateRows: 'repeat(7, auto) 10px repeat(2, auto)' }}>
-            {ELEMENTS.map((e) => (
-              <button
-                key={e.z}
-                onClick={() => setSelected(e)}
-                onMouseEnter={() => setHover(e)}
-                onMouseLeave={() => setHover(null)}
-                style={{ gridColumn: e.col, gridRow: e.row >= 9 ? e.row : e.row, ...cellStyle(e) }}
-                className={cx(
-                  'relative flex aspect-square flex-col items-center justify-center rounded-[5px] border text-center transition-[transform,box-shadow] hover:z-10 hover:scale-[1.08]',
-                  selected.z === e.z && 'ring-2 ring-accent ring-offset-1 ring-offset-panel',
-                )}
-                aria-label={`${e.name}, atomic number ${e.z}`}
-              >
-                <span className="absolute top-[2px] left-[4px] font-mono text-[9px] opacity-70">{e.z}</span>
-                <span className="text-[15px] leading-none font-semibold">{e.symbol}</span>
-                <span className="mt-[2px] font-mono text-[8.5px] opacity-70">{mode === 'category' || !def.key ? e.mass.toFixed(e.stableMassKnown ? 2 : 0) : fmtVal(e[def.key] as number | null)}</span>
-              </button>
-            ))}
-            <div style={{ gridColumn: 3, gridRow: 6 }} className="flex items-center justify-center rounded-[5px] border border-dashed border-line font-mono text-[9px] text-faint">57–71</div>
-            <div style={{ gridColumn: 3, gridRow: 7 }} className="flex items-center justify-center rounded-[5px] border border-dashed border-line font-mono text-[9px] text-faint">89–103</div>
-            {/* Legend inside the empty d-block gap */}
-            <div style={{ gridColumn: '3 / 13', gridRow: '1 / 4' }} className="flex flex-col justify-center gap-2 px-3">
-              <div className="text-[18px] font-semibold tracking-tight">
-                {focus.name} <span className="font-mono text-[13px] text-faint">Z {focus.z}</span>
+        </label>
+      }
+    >
+      <div className="grid min-h-full lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="min-w-0 px-4 py-5 md:px-6">
+          <div className="mb-4 min-h-8">
+            {mode === 'category' ? (
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                {(Object.keys(CATEGORY_STYLE) as ElementCategory[]).filter((c) => c !== 'unknown').map((c) => (
+                  <button key={c} type="button" aria-pressed={filter === c} onClick={() => setFilter(filter === c ? null : c)} className={cx('flex min-h-7 items-center gap-1.5 text-sm hover:text-accent', filter === c && 'font-semibold text-accent')}>
+                    <span className="h-3 w-3 rounded-xs" style={{ background: CATEGORY_STYLE[c].color }} />{CATEGORY_STYLE[c].label}
+                  </button>
+                ))}
               </div>
-              <div className="font-mono text-[11.5px] text-muted">{focus.config}</div>
-              {mode === 'category' ? (
-                <div className="flex flex-wrap gap-1">
-                  {(Object.keys(CATEGORY_STYLE) as ElementCategory[]).map((c) => (
-                    <button
-                      key={c}
-                      onClick={() => setFilter(filter === c ? null : c)}
-                      className={cx('flex items-center gap-1 rounded border px-1.5 py-[1px] text-[10.5px]', filter === c ? 'border-line-strong text-fg' : 'border-transparent text-muted hover:text-fg')}
-                    >
-                      <span className="h-2 w-2 rounded-sm" style={{ background: CATEGORY_STYLE[c].color }} />
-                      {CATEGORY_STYLE[c].label}
-                    </button>
-                  ))}
+            ) : (
+              range && (
+                <div className="flex max-w-lg items-center gap-3 text-sm">
+                  <span>{fmtVal(range.min)}</span>
+                  <div className="h-3 flex-1 rounded-xs" style={{ background: `linear-gradient(90deg, ${Array.from({ length: 10 }, (_, i) => viridis(i / 9)).join(',')})` }} />
+                  <span>{fmtVal(range.max)} {def.unit}{def.log && ', logarithmic'}</span>
                 </div>
-              ) : (
-                range && (
-                  <div className="flex items-center gap-2 text-[11px] text-muted">
-                    <span className="tabular font-mono">{fmtVal(range.min)}</span>
-                    <div className="h-2 flex-1 rounded" style={{ background: `linear-gradient(90deg, ${Array.from({ length: 10 }, (_, i) => viridis(i / 9)).join(',')})` }} />
-                    <span className="tabular font-mono">{fmtVal(range.max)}</span>
-                    <span>{def.unit}</span>
-                    {def.log && <span className="text-faint">log scale</span>}
-                  </div>
-                )
-              )}
+              )
+            )}
+          </div>
+          <div className="-mx-4 overflow-x-auto px-4 pb-2 md:-mx-6 md:px-6">
+            <div ref={cells} role="group" aria-label="Periodic table" onKeyDown={onKey} className="grid min-w-[860px] gap-1" style={{ gridTemplateColumns: 'repeat(18, minmax(0, 1fr))', gridTemplateRows: 'repeat(7, auto) 12px repeat(2, auto)' }}>
+              {ELEMENTS.map((e) => (
+                <button
+                  key={e.z}
+                  type="button"
+                  data-z={e.z}
+                  tabIndex={selected.z === e.z ? 0 : -1}
+                  onClick={() => pick(e)}
+                  onPointerEnter={(ev) => ev.pointerType === 'mouse' && setHover(e)}
+                  onPointerLeave={() => setHover(null)}
+                  style={{ gridColumn: e.col, gridRow: e.row, ...cellStyle(e) }}
+                  className={cx('flex aspect-[1/1.12] flex-col justify-between rounded-sm border px-1 py-0.5 text-left', selected.z === e.z && 'z-1 outline-2 outline-offset-1 outline-accent', hover?.z === e.z && 'border-fg!')}
+                  aria-label={`${e.name}, atomic number ${e.z}`}
+                  aria-pressed={selected.z === e.z}
+                >
+                  <span className="text-xs leading-tight">{e.z}</span>
+                  <span className="text-lg leading-none font-semibold">{e.symbol}</span>
+                  <span className="truncate text-xs leading-tight">{mode === 'category' || !def.key ? e.mass.toFixed(e.stableMassKnown ? 2 : 0) : fmtVal(e[def.key] as number | null)}</span>
+                </button>
+              ))}
+              <div style={{ gridColumn: 3, gridRow: 6 }} className="grid place-items-center text-xs text-muted">57–71</div>
+              <div style={{ gridColumn: 3, gridRow: 7 }} className="grid place-items-center text-xs text-muted">89–103</div>
+              <div style={{ gridColumn: '4 / 13', gridRow: '1 / 4' }} className="flex flex-col justify-center" aria-live="polite">
+                <div className="text-2xl font-semibold tracking-tight">{focus.name}</div>
+                <div className="text-lg text-muted">{def.key ? `${def.label} ${fmtVal(focus[def.key] as number | null)} ${def.unit}` : `${CATEGORY_STYLE[focus.category].label}, ${focus.stableMassKnown ? focus.mass : `[${focus.mass}]`} g/mol`}</div>
+              </div>
             </div>
           </div>
+          <TrendHint mode={mode} />
         </div>
-        {mode !== 'category' && <TrendHint mode={mode} />}
-      </Panel>
-      <ElementDetail e={selected} onStoich={() => sendToStoich(selected.symbol, selected.mass)} />
-    </div>
+        <aside className="hidden border-l border-line px-6 py-5 lg:block"><ElementDetail e={selected} onStoich={() => sendToStoich(selected.symbol, selected.mass)} /></aside>
+      </div>
+      {sheet && <Dialog title={selected.name} onClose={() => setSheet(false)} className="max-h-[80dvh]"><ElementDetail e={selected} hideName onStoich={() => sendToStoich(selected.symbol, selected.mass)} /></Dialog>}
+    </Page>
   );
 }
 
-function TrendHint({ mode }: { mode: Mode }) {
-  const t: Partial<Record<Mode, string>> = {
-    en: 'Electronegativity rises across a period as nuclear charge grows, and falls down a group as shielding increases. Fluorine is the maximum at 3.98.',
-    radius: 'Radii shrink across a period because effective nuclear charge increases, and grow down a group as new shells are added.',
-    ie: 'Ionization energy mirrors electronegativity. Noble gases peak, alkali metals sit at the minima. Dips at groups 13 and 16 come from subshell effects.',
-    ea: 'Halogens release the most energy when gaining an electron. Noble gases and group 2 have near zero or negative values.',
-  };
-  return t[mode] ? <p className="mt-3 max-w-3xl text-[12px] text-muted">{t[mode]}</p> : null;
-}
+const TRENDS: Partial<Record<Mode, string>> = {
+  en: 'Electronegativity rises across a period as nuclear charge grows and falls down a group as shielding increases. Fluorine has the maximum with 3.98.',
+  radius: 'Radii shrink across a period because the effective nuclear charge increases. They grow down a group as new shells are added.',
+  ie: 'Noble gases peak and alkali metals sit at the minima. The dips at groups 13 and 16 come from subshell effects.',
+  ea: 'Halogens release the most energy when they gain an electron. Noble gases and group 2 have values near zero or below.',
+};
+const TrendHint = ({ mode }: { mode: Mode }) => (TRENDS[mode] ? <p className="mt-4 max-w-3xl text-lg">{TRENDS[mode]}</p> : null);
 
 function fmtVal(v: number | null) {
   if (v === null || v === undefined || !Number.isFinite(v)) return '–';
@@ -164,37 +180,34 @@ function fmtVal(v: number | null) {
   return Number(v.toPrecision(3)).toString();
 }
 
-function ElementDetail({ e, onStoich }: { e: ElementData; onStoich: () => void }) {
+function ElementDetail({ e, onStoich, hideName }: { e: ElementData; onStoich: () => void; hideName?: boolean }) {
   const shells = shellOccupancy(e.config);
+  const some = (v: number | null | undefined, unit?: string) => (v === null || v === undefined ? <span className="font-normal text-muted">not known</span> : <>{v}{unit && <span className="font-normal text-muted"> {unit}</span>}</>);
   return (
-    <Panel className="w-full shrink-0 lg:w-[300px]" title={`${e.symbol}  ·  ${e.name}`} actions={<Button size="sm" onClick={onStoich} icon={<Calculator size={12} />}>Stoich</Button>}>
-      <div className="flex items-center gap-3 pb-3">
+    <div>
+      {!hideName && <h2 className="text-xl font-semibold">{e.name}</h2>}
+      <div className="flex items-center gap-4 py-3">
         <BohrModel shells={shells} symbol={e.symbol} />
-        <div className="space-y-1 text-[12px]">
-          <div className="text-muted">Shells</div>
-          <div className="tabular font-mono">{shells.join(' · ')}</div>
-          <div className="text-muted">Block · Group · Period</div>
-          <div className="tabular font-mono">
-            {e.block} · {e.group ?? '–'} · {e.period}
-          </div>
-        </div>
+        <div><div className="text-muted">Electrons per shell</div><div className="font-medium">{shells.join(', ')}</div><Button size="sm" className="mt-3" onClick={onStoich}>Use in a calculation</Button></div>
       </div>
-      <Stat label="Atomic number" value={e.z} />
-      <Stat label="Atomic mass" value={e.stableMassKnown ? e.mass : `[${e.mass}]`} unit="u" />
-      <Stat label="Category" value={CATEGORY_STYLE[e.category].label} mono={false} />
-      <Stat label="Electron config." value={e.config} />
-      <Stat label="Electronegativity" value={e.en ?? '–'} />
-      <Stat label="vdW radius" value={e.radius ?? '–'} unit={e.radius ? 'pm' : undefined} />
-      <Stat label="1st ionization" value={e.ie ?? '–'} unit={e.ie ? 'eV' : undefined} />
-      <Stat label="Electron affinity" value={e.ea ?? '–'} unit={e.ea ? 'eV' : undefined} />
-      <Stat label="Oxidation states" value={e.ox || '–'} />
-      <Stat label="State (STP)" value={e.state || '–'} mono={false} />
-      <Stat label="Melting point" value={e.mp ?? '–'} unit={e.mp ? 'K' : undefined} />
-      <Stat label="Boiling point" value={e.bp ?? '–'} unit={e.bp ? 'K' : undefined} />
-      <Stat label="Density" value={e.density ?? '–'} unit={e.density ? 'g/cm³' : undefined} />
-      <Stat label="Discovered" value={e.year} />
-      {!e.stableMassKnown && <p className="mt-2 text-[11px] text-faint">No stable isotope. Mass number of the longest lived isotope shown in brackets.</p>}
-    </Panel>
+      <dl>
+        <Fact label="Molar mass" value={e.stableMassKnown ? e.mass : `[${e.mass}]`} unit="g/mol" />
+        <Fact label="Family" value={CATEGORY_STYLE[e.category].label} />
+        <Fact label="Group, period, block" value={`${e.group ?? 'none'}, ${e.period}, ${e.block}`} />
+        <Fact label="Configuration" value={e.config} />
+        <Fact label="Oxidation states" value={e.ox || some(null)} />
+        <Fact label="Electronegativity" value={some(e.en)} />
+        <Fact label="Van der Waals radius" value={some(e.radius, 'pm')} />
+        <Fact label="First ionisation energy" value={some(e.ie, 'eV')} />
+        <Fact label="Electron affinity" value={some(e.ea, 'eV')} />
+        <Fact label="Melting point" value={some(e.mp, 'K')} />
+        <Fact label="Boiling point" value={some(e.bp, 'K')} />
+        <Fact label="Density" value={some(e.density, 'g/cm³')} />
+        <Fact label="Normal state" value={e.state || some(null)} />
+        <Fact label="Discovered" value={e.year} />
+      </dl>
+      {!e.stableMassKnown && <p className="mt-2 text-sm text-muted">No stable isotope. The bracket shows the mass number of the longest lived one.</p>}
+    </div>
   );
 }
 
@@ -211,7 +224,7 @@ function BohrModel({ shells, symbol }: { shells: number[]; symbol: string }) {
         const r = 14 + (i + 1) * ((c - 16) / Math.max(shells.length, 1));
         return (
           <g key={i}>
-            <circle cx={c} cy={c} r={r} fill="none" stroke="var(--c-border-strong)" strokeWidth={0.8} />
+            <circle cx={c} cy={c} r={r} fill="none" stroke="var(--c-control)" strokeWidth={0.8} />
             {Array.from({ length: n }, (_, k) => {
               const a = (k / n) * Math.PI * 2 - Math.PI / 2;
               return <circle key={k} cx={c + r * Math.cos(a)} cy={c + r * Math.sin(a)} r={1.7} fill="var(--c-accent)" />;

@@ -1,71 +1,107 @@
 @import 'tailwindcss';
-@import '@fontsource-variable/inter';
-@import '@fontsource/jetbrains-mono/400.css';
-@import '@fontsource/jetbrains-mono/500.css';
+@import '@fontsource-variable/ibm-plex-sans';
+@import '@fontsource/ibm-plex-mono/latin-400.css';
 
-@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
-
+/*
+ * CHEMLAB X design tokens. Every colour, size and radius in the app comes from
+ * here. See docs/design-system.md for the reasoning and the contrast table.
+ */
 :root,
-[data-theme='dark'] {
-  --c-bg: #0a0c0f;
-  --c-panel: #0f1216;
-  --c-panel-2: #14181d;
-  --c-hover: #1a1f25;
-  --c-border: #20262d;
-  --c-border-strong: #2c333c;
-  --c-text: #e4e8ee;
-  --c-muted: #8a94a3;
-  --c-faint: #5a6372;
-  --c-accent: #22d3ee;
-  --c-accent-2: #3b82f6;
-  --c-accent-soft: rgba(34, 211, 238, 0.1);
-  --c-ok: #34d399;
-  --c-warn: #fbbf24;
-  --c-err: #f87171;
-  --c-grid: #1b2026;
-  --c-canvas: #0c0f12;
-  color-scheme: dark;
-}
 [data-theme='light'] {
-  --c-bg: #f5f6f8;
+  --c-frame: #e6eaef;
   --c-panel: #ffffff;
-  --c-panel-2: #f8f9fb;
-  --c-hover: #eef0f3;
-  --c-border: #e2e5ea;
-  --c-border-strong: #cfd4db;
-  --c-text: #12161c;
-  --c-muted: #5b6472;
-  --c-faint: #8a94a3;
-  --c-accent: #0891b2;
-  --c-accent-2: #2563eb;
-  --c-accent-soft: rgba(8, 145, 178, 0.09);
-  --c-ok: #059669;
-  --c-warn: #b45309;
-  --c-err: #dc2626;
-  --c-grid: #eceef2;
-  --c-canvas: #ffffff;
+  --c-sunken: #f4f6f9;
+  --c-hover: #ebeff4;
+  --c-border: #dce2e9;
+  --c-control: #8391a2;
+  --c-text: #16202c;
+  --c-muted: #526070;
+  --c-accent: #12406e;
+  --c-accent-hover: #0c3056;
+  --c-on-accent: #ffffff;
+  --c-accent-soft: #e2ebf5;
+  --c-ok: #1b7446;
+  --c-warn: #8a5300;
+  --c-err: #b3261e;
+  --c-grid: #e7ebf0;
+  --c-s1: #1f66b0;
+  --c-s2: #c27803;
+  --c-s3: #a3407f;
+  --c-s4: #1a8f5a;
+  --c-s5: #6a56b8;
+  --c-neutral: #7d8896;
+  --shadow-pop: 0 1px 2px rgb(22 32 44 / 0.1), 0 12px 32px -4px rgb(22 32 44 / 0.22);
   color-scheme: light;
+}
+[data-theme='dark'] {
+  --c-frame: #1a1f27;
+  --c-panel: #232a33;
+  --c-sunken: #1d232b;
+  --c-hover: #2e3641;
+  --c-border: #37414d;
+  --c-control: #738191;
+  --c-text: #e8ecf1;
+  --c-muted: #aab5c2;
+  --c-accent: #93bdea;
+  --c-accent-hover: #b0d0f2;
+  --c-on-accent: #10233a;
+  --c-accent-soft: #2c3e53;
+  --c-ok: #70c899;
+  --c-warn: #e5b566;
+  --c-err: #f3988f;
+  --c-grid: #303945;
+  --c-s1: #4f93db;
+  --c-s2: #c98a1b;
+  --c-s3: #b067b5;
+  --c-s4: #6e9a2f;
+  --c-s5: #d8658a;
+  --c-neutral: #8b97a5;
+  --shadow-pop: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -4px rgb(0 0 0 / 0.5);
+  color-scheme: dark;
 }
 
 @theme inline {
-  --color-bg: var(--c-bg);
+  --color-frame: var(--c-frame);
   --color-panel: var(--c-panel);
-  --color-panel-2: var(--c-panel-2);
+  --color-sunken: var(--c-sunken);
   --color-hover: var(--c-hover);
   --color-line: var(--c-border);
-  --color-line-strong: var(--c-border-strong);
+  --color-control: var(--c-control);
   --color-fg: var(--c-text);
   --color-muted: var(--c-muted);
-  --color-faint: var(--c-faint);
   --color-accent: var(--c-accent);
-  --color-accent-2: var(--c-accent-2);
+  --color-accent-hover: var(--c-accent-hover);
+  --color-on-accent: var(--c-on-accent);
   --color-accent-soft: var(--c-accent-soft);
   --color-ok: var(--c-ok);
   --color-warn: var(--c-warn);
   --color-err: var(--c-err);
-  --color-canvas: var(--c-canvas);
-  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --color-s1: var(--c-s1);
+  --color-s2: var(--c-s2);
+  --color-s3: var(--c-s3);
+  --color-s4: var(--c-s4);
+  --color-s5: var(--c-s5);
+  --color-neutral-mark: var(--c-neutral);
+  --font-sans: 'IBM Plex Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --shadow-pop: var(--shadow-pop);
+}
+@theme {
+  /* Seven sizes, nothing below 12 px */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.4;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.45;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.5;
+  --text-lg: 1rem;
+  --text-lg--line-height: 1.45;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.3;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 1.2;
+  --text-3xl: 2.25rem;
+  --text-3xl--line-height: 1.15;
 }
 
 html,
@@ -74,34 +110,54 @@ body,
   height: 100%;
 }
 body {
-  background: var(--c-bg);
+  background: var(--c-frame);
   color: var(--c-text);
   font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.45;
-  -webkit-font-smoothing: antialiased;
-  font-feature-settings: 'cv11', 'ss01';
+  font-size: var(--text-base);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+button,
+select,
+label,
+summary,
+input[type='checkbox'],
+input[type='color'] {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
 }
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--c-border-strong) transparent;
+  scrollbar-color: var(--c-control) transparent;
 }
 ::selection {
   background: var(--c-accent-soft);
+  color: var(--c-text);
 }
 :focus-visible {
-  outline: 1.5px solid var(--c-accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+}
+::placeholder {
+  color: var(--c-muted);
+  opacity: 1;
+}
+input[type='number'] {
+  appearance: textfield;
 }
 input[type='number']::-webkit-inner-spin-button {
-  opacity: 0.4;
+  appearance: none;
 }
-.tabular {
-  font-variant-numeric: tabular-nums;
+input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--c-accent);
 }
-.bg-dots {
-  background-image: radial-gradient(var(--c-grid) 1px, transparent 1px);
-  background-size: 16px 16px;
+sub,
+sup {
+  line-height: 0;
 }
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -109,59 +165,84 @@ input[type='number']::-webkit-inner-spin-button {
     transition: none !important;
   }
 }
-@media print {
-  .no-print {
-    display: none !important;
+@media (prefers-reduced-motion: no-preference) {
+  .enter {
+    animation: enter 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  @keyframes enter {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
   }
 }
+
 /* RDKit draws for white paper. In dark mode invert lightness but keep hues. */
+.mol-svg svg {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+}
 [data-theme='dark'] .mol-svg svg {
-  filter: invert(0.9) hue-rotate(180deg) saturate(1.3);
+  filter: invert(0.92) hue-rotate(180deg) saturate(1.2);
 }
 
-/* Range slider */
-input.range {
+/* Range slider. The hit area is 24 px high, the track stays thin. */
+input[type='range'] {
   appearance: none;
-  height: 16px;
+  height: 24px;
+  width: 100%;
   background: transparent;
   cursor: pointer;
 }
-input.range::-webkit-slider-runnable-track {
-  height: 3px;
+input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
   border-radius: 2px;
-  background: var(--c-border-strong);
+  background: linear-gradient(var(--c-accent), var(--c-accent)) 0 / var(--fill, 0%) 100% no-repeat, var(--c-border);
 }
-input.range::-moz-range-track {
-  height: 3px;
+input[type='range']::-moz-range-track {
+  height: 4px;
   border-radius: 2px;
-  background: var(--c-border-strong);
+  background: var(--c-border);
 }
-input.range::-moz-range-progress {
-  height: 3px;
+input[type='range']::-moz-range-progress {
+  height: 4px;
   border-radius: 2px;
   background: var(--c-accent);
 }
-input.range::-webkit-slider-thumb {
+input[type='range']::-webkit-slider-thumb {
   appearance: none;
-  margin-top: -5.5px;
-  width: 14px;
-  height: 14px;
+  margin-top: -6px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: var(--c-panel);
   border: 2px solid var(--c-accent);
 }
-input.range::-moz-range-thumb {
-  width: 10px;
-  height: 10px;
+input[type='range']::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: var(--c-panel);
   border: 2px solid var(--c-accent);
 }
-input.range:focus-visible {
-  outline: none;
-}
-input.range:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px var(--c-accent-soft);
+
+/* Fingers need more room than a mouse pointer */
+@media (pointer: coarse) {
+  .control {
+    min-height: 44px;
+  }
+  .control.icon {
+    min-width: 44px;
+  }
+  input,
+  select,
+  textarea {
+    font-size: 16px !important; /* stops iOS from zooming into the field */
+  }
+  input[type='range'] {
+    height: 36px;
+  }
 }
 
 @media print {

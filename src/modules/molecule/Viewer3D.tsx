@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as $3Dmol from '3dmol';
-import { Box, Camera, Crosshair, RotateCw, Ruler, Tag } from 'lucide-react';
-import { Button, Tabs, cx } from '../../components/ui';
+import { Focus, RotateCw, Ruler, Tag, TriangleRight } from 'lucide-react';
+import { Button, Select } from '../../components/ui';
 import { useApp } from '../../store/app';
 
 export type ViewStyle = 'ballstick' | 'stick' | 'sphere' | 'line';
@@ -29,7 +29,7 @@ function angle(a: AtomSpec, b: AtomSpec, c: AtomSpec) {
   return (Math.acos(Math.min(1, Math.max(-1, dot / (Math.hypot(...u) * Math.hypot(...v))))) * 180) / Math.PI;
 }
 
-export function Viewer3D({ data, format, flat, onViewer }: { data: string | null; format: 'sdf' | 'mol'; flat?: boolean; onViewer?: (png: () => string) => void }) {
+export default function Viewer3D({ data, onViewer }: { data: string; onViewer?: (png: () => string) => void }) {
   const host = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const viewer = useRef<any>(null);
@@ -67,17 +67,13 @@ export function Viewer3D({ data, format, flat, onViewer }: { data: string | null
     v.clear();
     setMeasurements([]);
     setPicked([]);
-    if (!data) {
-      v.render();
-      return;
-    }
-    v.addModel(data, format);
+    v.addModel(data, 'sdf');
     applyStyle();
     v.zoomTo();
-    v.zoom(0.9);
+    v.zoom(0.85);
     v.render();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, format]);
+  }, [data]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => applyStyle(), [style, labels, measurements, picked, theme]);
@@ -88,7 +84,7 @@ export function Viewer3D({ data, format, flat, onViewer }: { data: string | null
 
   function applyStyle() {
     const v = viewer.current;
-    if (!v || !data) return;
+    if (!v) return;
     const scheme = 'Jmol';
     const s =
       style === 'ballstick'
@@ -101,8 +97,8 @@ export function Viewer3D({ data, format, flat, onViewer }: { data: string | null
     v.setStyle({}, s);
     v.removeAllLabels();
     v.removeAllShapes();
-    const fg = theme === 'dark' ? '#e4e8ee' : '#12161c';
-    const bg = theme === 'dark' ? 'rgba(15,18,22,0.85)' : 'rgba(255,255,255,0.9)';
+    const fg = theme === 'dark' ? '#e8ecf1' : '#16202c';
+    const bg = theme === 'dark' ? '#232a33' : '#ffffff';
     if (labels) {
       v.getModel()
         ?.selectedAtoms({})
@@ -111,13 +107,13 @@ export function Viewer3D({ data, format, flat, onViewer }: { data: string | null
           v.addLabel(a.elem, { position: { x: a.x, y: a.y, z: a.z }, fontSize: 11, fontColor: fg, backgroundColor: bg, backgroundOpacity: 0.7, inFront: true, alignment: 'center' });
         });
     }
-    for (const a of picked) v.addSphere({ center: { x: a.x, y: a.y, z: a.z }, radius: 0.45, color: '#22d3ee', alpha: 0.45 });
+    for (const a of picked) v.addSphere({ center: { x: a.x, y: a.y, z: a.z }, radius: 0.45, color: '#1f66b0', alpha: 0.45 });
     for (const m of measurements) {
       const [a, b, c] = m.atoms;
-      v.addCylinder({ start: a, end: b, radius: 0.04, color: '#fbbf24', dashed: true, fromCap: 1, toCap: 1 });
-      if (c) v.addCylinder({ start: b, end: c, radius: 0.04, color: '#fbbf24', dashed: true, fromCap: 1, toCap: 1 });
+      v.addCylinder({ start: a, end: b, radius: 0.04, color: '#c27803', dashed: true, fromCap: 1, toCap: 1 });
+      if (c) v.addCylinder({ start: b, end: c, radius: 0.04, color: '#c27803', dashed: true, fromCap: 1, toCap: 1 });
       const anchor = c ? b : { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
-      v.addLabel(m.kind === 'distance' ? `${m.value.toFixed(3)} Å` : `${m.value.toFixed(1)}°`, { position: anchor, fontSize: 12, fontColor: '#0b0d10', backgroundColor: '#fbbf24', backgroundOpacity: 0.95, inFront: true, alignment: 'center' });
+      v.addLabel(m.kind === 'distance' ? `${m.value.toFixed(3)} Å` : `${m.value.toFixed(1)}°`, { position: anchor, fontSize: 12, fontColor: '#ffffff', backgroundColor: '#8a5300', backgroundOpacity: 0.95, inFront: true, alignment: 'center' });
     }
     v.setClickable({}, true, (atom: AtomSpec) => {
       const mode = measureRef.current;
@@ -139,56 +135,42 @@ export function Viewer3D({ data, format, flat, onViewer }: { data: string | null
     v.render();
   }
 
+  const toggleMeasure = (m: 'distance' | 'angle') => {
+    setMeasure(measure === m ? 'off' : m);
+    setPicked([]);
+  };
+  const ghost = { size: 'icon', variant: 'ghost' } as const;
+
   return (
-    <div className="relative flex h-full min-h-[260px] flex-col">
-      <div className="flex flex-wrap items-center gap-1 border-b border-line px-2 py-1.5">
-        <Tabs<ViewStyle>
-          value={style}
-          onChange={setStyle}
-          items={[
-            { id: 'ballstick', label: 'Ball & stick' },
-            { id: 'stick', label: 'Stick' },
-            { id: 'sphere', label: 'Spacefill' },
-            { id: 'line', label: 'Wire' },
-          ]}
-        />
-        <div className="ml-auto flex items-center gap-0.5">
-          <Button size="icon" variant={labels ? 'primary' : 'ghost'} onClick={() => setLabels(!labels)} title="Atom labels" icon={<Tag size={13} />} />
-          <Button size="icon" variant={measure === 'distance' ? 'primary' : 'ghost'} onClick={() => { setMeasure(measure === 'distance' ? 'off' : 'distance'); setPicked([]); }} title="Measure distance. Click two atoms" icon={<Ruler size={13} />} />
-          <Button size="icon" variant={measure === 'angle' ? 'primary' : 'ghost'} onClick={() => { setMeasure(measure === 'angle' ? 'off' : 'angle'); setPicked([]); }} title="Measure angle. Click three atoms" icon={<Crosshair size={13} />} />
-          <Button size="icon" variant={spin ? 'primary' : 'ghost'} onClick={() => setSpin(!spin)} title="Spin" icon={<RotateCw size={13} />} />
-          <Button size="icon" variant="ghost" onClick={() => { viewer.current?.zoomTo(); viewer.current?.render(); }} title="Reset camera" icon={<Camera size={13} />} />
+    <div className="relative h-full">
+      <div ref={host} className="absolute inset-0" role="img" aria-label="Rotatable 3D model" />
+      <div className="absolute top-2 right-2 left-3 flex items-center justify-between gap-2">
+        <Select value={style} onChange={(e) => setStyle(e.target.value as ViewStyle)} aria-label="Display style">
+          <option value="ballstick">Ball and stick</option>
+          <option value="stick">Sticks</option>
+          <option value="sphere">Space filling</option>
+          <option value="line">Wire</option>
+        </Select>
+        <div className="flex">
+          <Button {...ghost} pressed={measure === 'distance'} onClick={() => toggleMeasure('distance')} title="Measure a distance" icon={<Ruler size={17} />} />
+          <Button {...ghost} pressed={measure === 'angle'} onClick={() => toggleMeasure('angle')} title="Measure an angle" icon={<TriangleRight size={17} />} />
+          <Button {...ghost} pressed={labels} onClick={() => setLabels(!labels)} title="Show atom labels" icon={<Tag size={17} />} />
+          <Button {...ghost} pressed={spin} onClick={() => setSpin(!spin)} title="Rotate" icon={<RotateCw size={17} />} />
+          <Button {...ghost} onClick={() => { viewer.current?.zoomTo(); viewer.current?.render(); }} title="Reset the view" icon={<Focus size={17} />} />
         </div>
       </div>
-      <div className="relative min-h-0 flex-1 bg-dots">
-        <div ref={host} className="absolute inset-0" />
-        {!data && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted">
-            <Box size={22} className="text-faint" />
-            No 3D structure loaded
-          </div>
-        )}
-        {flat && data && <div className="pointer-events-none absolute top-2 left-2 rounded border border-warn/40 bg-panel/90 px-2 py-0.5 text-[11px] text-warn">Flat 2D coordinates. No PubChem 3D conformer available (offline or not in PubChem).</div>}
-        {measure !== 'off' && (
-          <div className="absolute bottom-2 left-2 rounded border border-line bg-panel/90 px-2 py-1 text-[11.5px] text-muted">
-            Click {measure === 'distance' ? 2 : 3} atoms · {picked.length} picked
-          </div>
-        )}
-        {measurements.length > 0 && (
-          <div className="absolute right-2 bottom-2 max-h-[45%] w-48 overflow-auto rounded border border-line bg-panel/95 p-1.5 text-[11.5px]">
-            <div className="mb-1 flex items-center justify-between text-faint">
-              Measurements
-              <button className="hover:text-fg" onClick={() => setMeasurements([])}>clear</button>
+      {(measure !== 'off' || measurements.length > 0) && (
+        <div className="absolute bottom-3 left-3 max-h-[45%] w-60 overflow-auto rounded-md border border-line bg-panel p-3">
+          {measurements.map((m, i) => (
+            <div key={i} className="flex justify-between">
+              <span className="text-muted">{m.atoms.map((a) => `${a.elem}${a.index + 1}`).join('–')}</span>
+              <span className="font-medium">{m.kind === 'distance' ? `${m.value.toFixed(3)} Å` : `${m.value.toFixed(1)}°`}</span>
             </div>
-            {measurements.map((m, i) => (
-              <div key={i} className={cx('flex justify-between font-mono')}>
-                <span className="text-muted">{m.atoms.map((a) => `${a.elem}${a.index + 1}`).join('–')}</span>
-                <span>{m.kind === 'distance' ? `${m.value.toFixed(3)} Å` : `${m.value.toFixed(1)}°`}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+          ))}
+          {measure !== 'off' && <p className="text-sm text-muted">Select {(measure === 'distance' ? 2 : 3) - picked.length} more {picked.length === (measure === 'distance' ? 1 : 2) ? 'atom' : 'atoms'} in the model.</p>}
+          {measurements.length > 0 && <button type="button" className="mt-1 text-sm text-accent underline" onClick={() => setMeasurements([])}>Clear measurements</button>}
+        </div>
+      )}
     </div>
   );
 }

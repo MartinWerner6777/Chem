@@ -1,34 +1,33 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { FileDown, Printer } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Download, Printer } from 'lucide-react';
 import { useApp, type ModuleId } from '../../store/app';
 import { useRDKit } from '../molecule/useRDKit';
 import { computeDescriptors, molSvg } from '../../lib/chem/rdkit';
 import { pubchemUrl } from '../../lib/chem/pubchem';
-import { SNAPSHOT_KEY } from '../lab/types';
-import { Button, cx, downloadBlob } from '../../components/ui';
+import { LAB_SNAPSHOT, REPORT_META } from '../../lib/workspace';
+import { Button, Checkbox, Menu, Page, Section, cx, downloadBlob } from '../../components/ui';
 import { Formula } from '../../components/Formula';
 
-type Section = 'compound' | 'spectrum' | 'apparatus' | 'process' | 'notes';
-const SECTIONS: { id: Section; label: string }[] = [
+type Part = 'compound' | 'spectrum' | 'apparatus' | 'process' | 'notes';
+const SECTIONS: { id: Part; label: string }[] = [
   { id: 'compound', label: 'Compound' },
   { id: 'spectrum', label: 'Spectrum' },
   { id: 'apparatus', label: 'Apparatus' },
-  { id: 'process', label: 'Process economics' },
+  { id: 'process', label: 'Process cost' },
   { id: 'notes', label: 'Observations' },
 ];
 
-const META_KEY = 'chemlab-report-meta';
 interface Meta {
   title: string;
   author: string;
   notes: string;
-  include: Record<Section, boolean>;
+  include: Record<Part, boolean>;
 }
 const DEFAULT_META: Meta = { title: 'Lab report', author: '', notes: '', include: { compound: true, spectrum: true, apparatus: true, process: true, notes: true } };
 
 function loadMeta(): Meta {
   try {
-    const m = JSON.parse(localStorage.getItem(META_KEY) ?? 'null') as Partial<Meta> | null;
+    const m = JSON.parse(localStorage.getItem(REPORT_META) ?? 'null') as Partial<Meta> | null;
     return m ? { ...DEFAULT_META, ...m, include: { ...DEFAULT_META.include, ...m.include } } : DEFAULT_META;
   } catch {
     return DEFAULT_META;
@@ -37,7 +36,7 @@ function loadMeta(): Meta {
 
 function loadSnapshot(): { svg: string; at: number; count: number; dark?: boolean } | null {
   try {
-    return JSON.parse(localStorage.getItem(SNAPSHOT_KEY) ?? 'null');
+    return JSON.parse(localStorage.getItem(LAB_SNAPSHOT) ?? 'null');
   } catch {
     return null;
   }
@@ -45,43 +44,33 @@ function loadSnapshot(): { svg: string; at: number; count: number; dark?: boolea
 
 const n = (v: number | undefined, d = 2) => (v === undefined || !Number.isFinite(v) ? 'n/a' : v.toFixed(d));
 
-/** The sheet is always light, it previews the printed page. */
-function H({ no, children }: { no: number; children: ReactNode }) {
-  return (
-    <h2 className="mt-7 mb-2.5 flex items-baseline gap-2 border-b border-neutral-300 pb-1 text-[14px] font-semibold text-neutral-900 break-after-avoid">
-      <span className="font-mono text-[12px] text-neutral-400">{no}</span>
-      {children}
-    </h2>
-  );
-}
+/** The sheet is always light because it previews the printed page. */
+const H = ({ children }: { children: ReactNode }) => <h2 className="mt-8 mb-2 text-lg font-semibold text-neutral-900 break-after-avoid">{children}</h2>;
 
-function Missing({ text, go, module }: { text: string; go: (m: ModuleId) => void; module: ModuleId }) {
-  return (
-    <p className="text-[12px] text-neutral-500">
-      {text}{' '}
-      <button className="text-cyan-700 underline underline-offset-2 print:hidden" onClick={() => go(module)}>
-        Open module
-      </button>
-    </p>
-  );
-}
+const Missing = ({ text, module, label }: { text: string; module: ModuleId; label: string }) => (
+  <p className="rounded-md bg-neutral-100 px-3 py-2 text-neutral-600 print:hidden">
+    {text}{' '}
+    <button type="button" className="font-medium text-[#12406e] underline underline-offset-4" onClick={() => useApp.getState().setModule(module)}>{label}</button>
+  </p>
+);
 
-const th = 'border-b border-neutral-300 py-1 pr-3 text-left text-[11px] font-semibold tracking-wide text-neutral-500 uppercase';
-const td = 'border-b border-neutral-200 py-1 pr-3 align-top';
+const th = 'border-b border-neutral-400 py-1.5 pr-4 text-left font-medium text-neutral-900';
+const td = 'border-b border-neutral-200 py-1 pr-4 align-top';
 
 export default function LabReport() {
   const molecule = useApp((s) => s.molecule);
   const spectrum = useApp((s) => s.spectrum);
   const notes = useApp((s) => s.moduleNotes);
-  const setModule = useApp((s) => s.setModule);
   const { R } = useRDKit();
   const [meta, setMeta] = useState<Meta>(loadMeta);
+  const saved = useRef(meta);
   const [snapshot] = useState(loadSnapshot);
   const [now] = useState(() => new Date());
 
   useEffect(() => {
+    if (meta === saved.current) return; // reading is not editing
     try {
-      localStorage.setItem(META_KEY, JSON.stringify(meta));
+      localStorage.setItem(REPORT_META, JSON.stringify(meta));
     } catch {
       /* not persisted */
     }
@@ -109,7 +98,6 @@ export default function LabReport() {
 
   const inc = meta.include;
   const stamp = now.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
-  let no = 0;
 
   const markdown = () => {
     const L: string[] = [`# ${meta.title}`, '', `${meta.author ? `${meta.author}, ` : ''}${stamp}`, ''];
@@ -131,189 +119,160 @@ export default function LabReport() {
       L.push('');
     }
     if (inc.spectrum && spectrum?.peaks.length) {
-      L.push(`## Spectrum`, '', `${spectrum.name} (${spectrum.kind})`, '', '| Position | Height | Area | Candidate assignment |', '|---|---|---|---|');
+      L.push(`## Spectrum`, '', `${spectrum.name} (${spectrum.kind})`, '', '| Position | Height | Area | Suggested assignment |', '|---|---|---|---|');
       spectrum.peaks.forEach((p) => L.push(`| ${p.x} | ${p.y} | ${p.area ?? ''} | ${p.assignment ?? ''} |`));
       L.push('');
     }
-    if (inc.process && notes.process) L.push('## Process economics', '', ...notes.process.split('\n').map((l) => `- ${l}`), '');
+    if (inc.process && notes.process) L.push('## Process cost', '', ...notes.process.split('\n').map((l) => `- ${l}`), '');
     if (inc.notes && meta.notes.trim()) L.push('## Observations', '', meta.notes.trim(), '');
-    L.push('---', 'Generated with ChemLab Studio. Descriptors computed with RDKit, identifiers from PubChem where shown.');
+    L.push('---', 'Written with CHEMLAB X. Properties calculated with RDKit, identifiers from PubChem where shown.');
     return L.join('\n');
   };
 
+  const has: Record<Part, boolean> = { compound: !!molecule, spectrum: !!spectrum?.peaks.length, apparatus: !!snapshot, process: !!notes.process, notes: !!meta.notes.trim() };
+  const file = meta.title.trim().replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase() || 'report';
+
   return (
-    <div className="h-full overflow-auto bg-bg print:h-auto print:overflow-visible print:bg-white">
-      {/* toolbar */}
-      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-line bg-panel/95 px-4 py-2 backdrop-blur print:hidden">
-        <span className="text-[12px] text-muted">Include</span>
-        {SECTIONS.map((s) => (
-          <label key={s.id} className={cx('flex h-6 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-[11.5px]', inc[s.id] ? 'border-accent/50 bg-accent-soft text-accent' : 'border-line text-muted')}>
-            <input type="checkbox" className="sr-only" checked={inc[s.id]} onChange={(e) => setMeta({ ...meta, include: { ...inc, [s.id]: e.target.checked } })} />
-            {s.label}
-          </label>
-        ))}
-        <div className="ml-auto flex gap-2">
-          <Button icon={<FileDown size={13} />} onClick={() => downloadBlob(markdown(), 'lab-report.md', 'text/markdown')}>
-            Markdown
-          </Button>
-          <Button variant="primary" icon={<Printer size={13} />} onClick={() => window.print()}>
-            Print or save PDF
-          </Button>
+    <Page
+      title="Report"
+      meta={<span className="max-sm:hidden">Collected from the other pages. Title, names and observations can be edited on the sheet.</span>}
+      actions={
+        <>
+          <Menu label="Export" icon={<Download size={16} />} items={[{ label: 'Text file', hint: 'Markdown', onSelect: () => downloadBlob(markdown(), `${file}.md`, 'text/markdown') }]} />
+          <Button variant="primary" icon={<Printer size={16} />} onClick={() => window.print()}>Print or save as PDF</Button>
+        </>
+      }
+    >
+      <div className="min-h-full bg-sunken lg:grid lg:grid-cols-[minmax(0,1fr)_248px] print:block print:bg-white">
+        <aside className="border-b border-line bg-panel px-4 py-4 md:px-6 lg:order-2 lg:border-b-0 lg:border-l lg:px-5 lg:py-6 print:hidden">
+          <Section title="Contents">
+            <div className="flex flex-wrap gap-x-6 lg:flex-col">
+              {SECTIONS.map((s) => (
+                <Checkbox key={s.id} checked={inc[s.id]} onChange={(on) => setMeta({ ...meta, include: { ...inc, [s.id]: on } })}>
+                  {s.label}{!has[s.id] && <span className="text-sm text-muted">empty</span>}
+                </Checkbox>
+              ))}
+            </div>
+          </Section>
+        </aside>
+
+        <div className="min-w-0 md:p-6 lg:order-1 lg:p-8 print:p-0">
+          <article className="mx-auto w-full max-w-[210mm] border-line bg-white px-5 py-8 text-neutral-800 md:border md:px-[16mm] md:py-[16mm] print:max-w-none print:border-0 print:p-0">
+            <header className="border-b-2 border-neutral-900 pb-3">
+              <input value={meta.title} onChange={(e) => setMeta({ ...meta, title: e.target.value })} className="-mx-1.5 w-[calc(100%+12px)] rounded-sm bg-transparent px-1.5 text-2xl! font-semibold tracking-tight text-neutral-900 placeholder:text-neutral-500 hover:bg-neutral-100 print:hover:bg-transparent" placeholder="Title of the report" aria-label="Title of the report" />
+              <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-6">
+                <input value={meta.author} onChange={(e) => setMeta({ ...meta, author: e.target.value })} className="-mx-1.5 min-w-40 flex-1 rounded-sm bg-transparent px-1.5 placeholder:text-neutral-500 hover:bg-neutral-100 print:placeholder:text-transparent" placeholder="Names, group, course" aria-label="Names, group, course" />
+                <span className="text-neutral-600">{stamp}</span>
+              </div>
+            </header>
+
+            {inc.compound && (
+              <section className="break-inside-avoid">
+                <H>Compound</H>
+                {!molecule ? (
+                  <Missing text="No compound chosen." module="molecule" label="Find one" />
+                ) : (
+                  <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_200px] print:grid-cols-[minmax(0,1fr)_200px]">
+                    <table className="w-full border-collapse">
+                      <tbody>
+                        {([
+                          ['Name', molecule.name],
+                          ['Formula', desc && <Formula f={desc.formula} />],
+                          ['Molar mass', desc && `${n(desc.mw, 3)} g/mol`],
+                          ['Lipophilicity, logP', desc && n(desc.logP)],
+                          ['Polar surface area', desc && `${n(desc.tpsa, 1)} Å²`],
+                          ['Solubility, log S', desc && `${n(desc.logS)}, ${desc.solubilityClass.toLowerCase()}`],
+                          ['SMILES', <span className="break-all">{molecule.smiles}</span>],
+                          ['InChIKey', desc && <span className="break-all">{desc.inchikey}</span>],
+                          ['PubChem', molecule.cid ? <a href={pubchemUrl(molecule.cid)} className="text-[#12406e] underline underline-offset-4">CID {molecule.cid}</a> : undefined],
+                        ] as [string, ReactNode][])
+                          .filter(([, v]) => v !== undefined && v !== null && v !== '')
+                          .map(([k, v]) => (
+                            <tr key={k}>
+                              <td className={cx(td, 'w-40 text-neutral-600')}>{k}</td>
+                              <td className={td}>{v}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                    {structure && <div className="mx-auto w-full max-w-60 self-start [&_svg]:h-auto [&_svg]:w-full" role="img" aria-label={`Structure of ${molecule.name}`} dangerouslySetInnerHTML={{ __html: structure }} />}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {inc.apparatus && (
+              <section className="break-inside-avoid">
+                <H>Apparatus</H>
+                {!snapshot ? (
+                  <Missing text="No setup drawn yet." module="lab" label="Draw one" />
+                ) : (
+                  <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(snapshot.svg)}`} alt={`Drawing of the setup with ${snapshot.count} items`} style={snapshot.dark ? { filter: 'invert(1) hue-rotate(180deg)' } : undefined} className="mx-auto max-h-[110mm] max-w-full" />
+                )}
+              </section>
+            )}
+
+            {inc.spectrum && (
+              <section>
+                <H>Spectrum</H>
+                {!spectrum?.peaks.length ? (
+                  <Missing text="No measurement with peaks opened yet." module="spectra" label="Open Spectra" />
+                ) : (
+                  <>
+                    <p className="mb-2">{spectrum.name}, {spectrum.peaks.length} {spectrum.peaks.length === 1 ? 'peak' : 'peaks'}.</p>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse">
+                        <thead>
+                          <tr>
+                            <th className={th}>Position</th>
+                            <th className={cx(th, 'text-right')}>Height</th>
+                            <th className={cx(th, 'text-right')}>Area</th>
+                            {spectrum.peaks.some((p) => p.assignment) && <th className={th}>Suggested assignment</th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {spectrum.peaks.map((p, i) => (
+                            <tr key={i} className="break-inside-avoid">
+                              <td className={td}>{p.x}</td>
+                              <td className={cx(td, 'text-right')}>{p.y}</td>
+                              <td className={cx(td, 'text-right')}>{p.area ?? ''}</td>
+                              {spectrum.peaks.some((q) => q.assignment) && <td className={td}>{p.assignment || 'none'}</td>}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="mt-2 text-sm text-neutral-600">Assignments come from correlation tables and have to be confirmed.</p>
+                  </>
+                )}
+              </section>
+            )}
+
+            {inc.process && (
+              <section className="break-inside-avoid">
+                <H>Process cost</H>
+                {!notes.process ? (
+                  <Missing text="No cost scenario opened yet." module="process" label="Open Process cost" />
+                ) : (
+                  <ul className="list-disc space-y-1 pl-5">{notes.process.split('\n').map((l) => <li key={l}>{l}</li>)}</ul>
+                )}
+              </section>
+            )}
+
+            {inc.notes && (
+              <section>
+                <H>Observations</H>
+                <textarea value={meta.notes} onChange={(e) => setMeta({ ...meta, notes: e.target.value })} placeholder="Procedure, observations, yield, sources of error" className="field-sizing-content min-h-32 w-full resize-y rounded-md border border-neutral-400 bg-white p-3 text-base placeholder:text-neutral-500 print:hidden" aria-label="Observations" />
+                <div className="hidden whitespace-pre-wrap print:block">{meta.notes}</div>
+              </section>
+            )}
+
+            <footer className="mt-10 border-t border-neutral-300 pt-2 text-sm text-neutral-600">
+              Properties calculated with RDKit, solubility after Delaney 2004. Assignments and cost figures are estimates.
+            </footer>
+          </article>
         </div>
       </div>
-
-      {/* sheet */}
-      <article className="mx-auto my-6 w-full max-w-[210mm] bg-white px-[16mm] py-[14mm] text-[12.5px] leading-relaxed text-neutral-800 shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_8px_30px_rgba(0,0,0,0.25)] print:my-0 print:max-w-none print:p-0 print:shadow-none">
-        <header className="flex items-start justify-between gap-6 border-b-2 border-neutral-900 pb-3">
-          <div className="min-w-0 flex-1">
-            <input
-              value={meta.title}
-              onChange={(e) => setMeta({ ...meta, title: e.target.value })}
-              className="w-full bg-transparent text-[22px] font-semibold tracking-tight text-neutral-900 outline-none placeholder:text-neutral-300"
-              placeholder="Report title"
-              aria-label="Report title"
-            />
-            <input
-              value={meta.author}
-              onChange={(e) => setMeta({ ...meta, author: e.target.value })}
-              className="mt-0.5 w-full bg-transparent text-[12.5px] text-neutral-600 outline-none placeholder:text-neutral-400 print:placeholder:text-transparent"
-              placeholder="Author, group, course"
-              aria-label="Author"
-            />
-          </div>
-          <div className="shrink-0 text-right font-mono text-[11px] text-neutral-500">
-            <div>{stamp}</div>
-            <div>ChemLab Studio</div>
-          </div>
-        </header>
-
-        {inc.compound && (
-          <section className="break-inside-avoid">
-            <H no={++no}>Compound</H>
-            {!molecule ? (
-              <Missing text="No active molecule." go={setModule} module="molecule" />
-            ) : (
-              <div className="grid grid-cols-[minmax(0,1fr)_220px] gap-5 max-sm:grid-cols-1">
-                <table className="w-full border-collapse text-[12px]">
-                  <tbody>
-                    {[
-                      ['Name', molecule.name],
-                      ['Formula', desc && <Formula f={desc.formula} />],
-                      ['Molar mass', desc && `${n(desc.mw, 3)} g/mol`],
-                      ['Exact mass', desc && n(desc.exactMass, 4)],
-                      ['SMILES', <code className="font-mono text-[11px] break-all">{molecule.smiles}</code>],
-                      ['logP (Crippen)', desc && n(desc.logP)],
-                      ['TPSA', desc && `${n(desc.tpsa, 1)} Å²`],
-                      ['HBD / HBA', desc && `${desc.hbd} / ${desc.hba}`],
-                      ['Rotatable bonds', desc?.rotatableBonds],
-                      ['ESOL logS', desc && `${n(desc.logS)} (${desc.solubilityClass})`],
-                      ['Lipinski', desc && (desc.lipinskiViolations === 0 ? 'no violations' : `${desc.lipinskiViolations} violation${desc.lipinskiViolations > 1 ? 's' : ''}`)],
-                      ['InChIKey', desc && <code className="font-mono text-[11px] break-all">{desc.inchikey}</code>],
-                      ['PubChem', molecule.cid ? <a href={pubchemUrl(molecule.cid)} className="text-cyan-700 underline underline-offset-2">CID {molecule.cid}</a> : undefined],
-                    ]
-                      .filter(([, v]) => v !== undefined && v !== null && v !== '')
-                      .map(([k, v]) => (
-                        <tr key={String(k)}>
-                          <td className={cx(td, 'w-36 text-neutral-500')}>{k}</td>
-                          <td className={td}>{v}</td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-                <figure className="self-start rounded border border-neutral-200 p-1">
-                  {structure ? <div className="[&_svg]:h-auto [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: structure }} /> : <div className="flex h-40 items-center justify-center text-[11px] text-neutral-400">Rendering structure</div>}
-                  <figcaption className="pt-1 text-center text-[10.5px] text-neutral-500">Structure rendered with RDKit</figcaption>
-                </figure>
-              </div>
-            )}
-          </section>
-        )}
-
-        {inc.spectrum && (
-          <section>
-            <H no={++no}>Spectrum</H>
-            {!spectrum?.peaks.length ? (
-              <Missing text="No processed spectrum with peaks." go={setModule} module="spectra" />
-            ) : (
-              <>
-                <p className="mb-2 text-[12px] text-neutral-600">
-                  {spectrum.name}, {spectrum.peaks.length} peaks detected after baseline correction and smoothing.
-                </p>
-                <table className="w-full border-collapse text-[12px]">
-                  <thead>
-                    <tr>
-                      <th className={th}>Position</th>
-                      <th className={cx(th, 'text-right')}>Height</th>
-                      <th className={cx(th, 'text-right')}>Area</th>
-                      <th className={th}>Candidate assignment</th>
-                    </tr>
-                  </thead>
-                  <tbody className="font-mono text-[11.5px]">
-                    {spectrum.peaks.map((p, i) => (
-                      <tr key={i} className="break-inside-avoid">
-                        <td className={td}>{p.x}</td>
-                        <td className={cx(td, 'text-right')}>{p.y}</td>
-                        <td className={cx(td, 'text-right')}>{p.area ?? ''}</td>
-                        <td className={cx(td, 'font-sans text-neutral-600')}>{p.assignment || '–'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <p className="mt-1.5 text-[10.5px] text-neutral-500">Assignments come from correlation tables and need confirmation by the analyst.</p>
-              </>
-            )}
-          </section>
-        )}
-
-        {inc.apparatus && (
-          <section className="break-inside-avoid">
-            <H no={++no}>Apparatus</H>
-            {!snapshot ? (
-              <Missing text="No lab setup saved yet." go={setModule} module="lab" />
-            ) : (
-              <figure>
-                <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(snapshot.svg)}`} alt="Lab setup diagram" style={snapshot.dark ? { filter: 'invert(1) hue-rotate(180deg)' } : undefined} className="mx-auto max-h-[110mm] max-w-full rounded border border-neutral-200" />
-                <figcaption className="pt-1 text-center text-[10.5px] text-neutral-500">
-                  Setup with {snapshot.count} items, last edited {new Date(snapshot.at).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}
-                </figcaption>
-              </figure>
-            )}
-          </section>
-        )}
-
-        {inc.process && (
-          <section className="break-inside-avoid">
-            <H no={++no}>Process economics</H>
-            {!notes.process ? (
-              <Missing text="No cost scenario this session." go={setModule} module="process" />
-            ) : (
-              <ul className="list-disc space-y-0.5 pl-5 text-[12px]">
-                {notes.process.split('\n').map((l) => (
-                  <li key={l}>{l}</li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
-
-        {inc.notes && (
-          <section>
-            <H no={++no}>Observations</H>
-            <textarea
-              value={meta.notes}
-              onChange={(e) => setMeta({ ...meta, notes: e.target.value })}
-              placeholder="Procedure, observations, yield, sources of error"
-              className="min-h-28 w-full resize-y rounded border border-neutral-200 bg-neutral-50 p-2 text-[12.5px] text-neutral-800 outline-none placeholder:text-neutral-400 focus:border-cyan-600 print:hidden"
-              aria-label="Observations"
-            />
-            <div className="hidden whitespace-pre-wrap print:block">{meta.notes || '–'}</div>
-          </section>
-        )}
-
-        <footer className="mt-8 border-t border-neutral-300 pt-2 text-[10.5px] text-neutral-500">
-          Descriptors computed in the browser with RDKit. Identifiers from PubChem where a CID is shown. ESOL after Delaney (2004). Peak assignments and cost figures are screening estimates.
-        </footer>
-      </article>
-    </div>
+    </Page>
   );
 }

@@ -61,14 +61,13 @@ export interface Paper {
   hardwareStroke: string;
   text: string;
   grid: string;
+  /** Selection outline and handles */
+  select: string;
 }
 
 export const PAPERS: Record<'dark' | 'light', Paper> = {
-  dark: { bg: '#0c0f12', glass: '#a9bfd4', glassFill: 'rgba(150,200,235,0.07)', hardware: '#2b323b', hardwareStroke: '#5b6776', text: '#e4e8ee', grid: '#1a1f25' },
-  light: { bg: '#ffffff', glass: '#334155', glassFill: 'rgba(120,170,210,0.08)', hardware: '#d5dbe3', hardwareStroke: '#64748b', text: '#12161c', grid: '#eef1f5' },
+  dark: { bg: '#232a33', glass: '#b4c5d6', glassFill: 'rgba(170,200,230,0.08)', hardware: '#3b4551', hardwareStroke: '#7f8d9d', text: '#e8ecf1', grid: '#3d4753', select: '#93bdea' },
+  light: { bg: '#ffffff', glass: '#334155', glassFill: 'rgba(120,170,210,0.08)', hardware: '#d5dbe3', hardwareStroke: '#64748b', text: '#16202c', grid: '#cfd7e0', select: '#12406e' },
 };
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
-
-/** localStorage key of the SVG snapshot the lab report embeds */
-export const SNAPSHOT_KEY = 'chemlab-lab-snapshot';
