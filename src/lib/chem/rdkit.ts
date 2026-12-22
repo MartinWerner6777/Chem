@@ -75,6 +75,13 @@ export function withMol<T>(R: RDKitModule, smilesOrMolblock: string, fn: (m: JSM
   }
 }
 
+/** The caret is added whenever the plain form could be misread, O4S^2- but C4H12N+. */
+const withCharge = (f: string, q: number) => {
+  if (!q) return f;
+  const mag = Math.abs(q) > 1 ? Math.abs(q) : '';
+  return `${f}${mag || /\d\d$/.test(f) ? '^' : ''}${mag}${q > 0 ? '+' : '-'}`;
+};
+
 interface RDJsonAtom { z?: number; impHs?: number; chg?: number }
 
 export function computeDescriptors(R: RDKitModule, input: string): Descriptors {
@@ -118,7 +125,7 @@ export function computeDescriptors(R: RDKitModule, input: string): Descriptors {
     }
     return {
       smiles: m.get_smiles(),
-      formula: hillFormula(comp) + (charge ? (charge > 0 ? `${charge > 1 ? charge : ''}+` : `${charge < -1 ? -charge : ''}-`) : ''),
+      formula: withCharge(hillFormula(comp), charge),
       mw,
       exactMass: d.exactmw,
       logP,

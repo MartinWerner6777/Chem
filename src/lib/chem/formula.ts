@@ -12,35 +12,77 @@ export class FormulaError extends Error {}
 
 const OPEN: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 
+const SUPER: Record<string, string> = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁺': '+', '⁻': '-' };
+
+export interface SplitFormula {
+  body: string;
+  charge: number;
+  /** aq, s, l or g when the formula carried a state symbol */
+  state?: string;
+}
+
+/** Oxidation states an element is known in, for example [2, 3] for iron. */
+function oxidationStates(symbol: string): number[] {
+  return (ELEMENT_BY_SYMBOL[symbol]?.ox ?? '').split(',').map((x) => Number(x.replace('−', '-').replace('+', ''))).filter((x) => x !== 0 && Number.isFinite(x));
+}
+
+/**
+ * Separates a formula from its charge and state symbol.
+ *
+ * Explicit forms are read literally: `SO4^2-`, `SO4 2-`, `SO₄²⁻`, `Fe+3`.
+ * The plain form `Fe3+` is ambiguous, because the digit can be a count or a
+ * charge. It is read the way chemists write it:
+ * - One element and one digit is a charge if the element has that oxidation
+ *   state (Fe3+, Ca2+, O2-), otherwise a count (I3-, H2+).
+ * - After a square bracket the digit is a charge ([Fe(CN)6]3-).
+ * - With two or more digits the last one is the charge (SO42-, Hg22+),
+ *   unless they follow hydrogen (C6H12+).
+ * - Every other digit is a count (NH4+, NO3-, MnO4-).
+ */
+export function splitCharge(raw: string): SplitFormula {
+  let s = raw
+    .trim()
+    .replace(/[−–]/g, '-')
+    .replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080))
+    .replace(/[⁰¹²³⁴-⁹]*[⁺⁻]$/, (m) => '^' + [...m].map((c) => SUPER[c]).join(''));
+  let state: string | undefined;
+  const st = s.match(/\s*\((aq|s|l|g)\)$/);
+  if (st) {
+    state = st[1];
+    s = s.slice(0, -st[0].length);
+  }
+  if (/^e\s*\^?-$/.test(s)) return { body: 'e', charge: -1, state };
+  const done = (cut: number, mag: string, sign: string): SplitFormula => ({ body: s.slice(0, s.length - cut).replace(/\s+/g, ''), charge: (sign === '+' ? 1 : -1) * (mag ? parseInt(mag, 10) : 1), state });
+
+  const explicit = s.match(/\^\{?(\d*)([+-])\}?$/) ?? s.match(/\{(\d*)([+-])\}$/) ?? s.match(/(?<=\S)\s+(\d*)([+-])$/);
+  if (explicit) return done(explicit[0].length, explicit[1], explicit[2]);
+  const signFirst = s.match(/(?<=[A-Za-z)\]\d])([+-])(\d+)$/);
+  if (signFirst) return done(signFirst[0].length, signFirst[2], signFirst[1]);
+
+  const plain = s.match(/^(.*?[A-Za-z)\]])(\d*)([+-])$/);
+  if (!plain) return { body: s.replace(/\s+/g, ''), charge: 0, state };
+  const [, head, digits, sign] = plain;
+  const single = /^[A-Z][a-z]?$/.test(head);
+  let chargeDigits = '';
+  if (digits.length === 1) {
+    const q = Number(digits) * (sign === '+' ? 1 : -1);
+    if (head.endsWith(']') || (single && oxidationStates(head).includes(q))) chargeDigits = digits;
+  } else if (digits.length > 1 && !/H$/.test(head) && !digits.endsWith('0')) {
+    chargeDigits = digits.slice(-1);
+  }
+  return done(chargeDigits.length + 1, chargeDigits, sign);
+}
+
 /**
  * Parses chemical formulas such as `Ca(OH)2`, `K4[Fe(CN)6]`, `CuSO4·5H2O`,
- * `CuSO4*5H2O`, `SO4^2-`, `Fe+3` and `NH4+`. Hydrate dots may carry a
- * leading multiplier. Charges are read from a trailing `^2-`, `+3`, `2+`, `-`.
+ * `Fe3+`, `SO4^2-`, `NaCl(aq)` and the electron `e-`. Hydrate dots may carry a
+ * leading multiplier. See splitCharge for how charges are read.
  */
 export function parseFormula(raw: string): ParsedFormula {
   const input = raw.trim();
-  if (!input) throw new FormulaError('Empty formula');
-  let body = input.replace(/\s+/g, '');
-
-  // Charge
-  let charge = 0;
-  const chargeMatch =
-    body.match(/\^(\d*)([+-])$/) ||
-    body.match(/\{(\d*)([+-])\}$/) ||
-    body.match(/(?<=[A-Za-z)\]\d])([+-])(\d*)$/);
-  if (chargeMatch) {
-    let mag: string;
-    let sign: string;
-    if (chargeMatch[0].startsWith('^') || chargeMatch[0].startsWith('{')) {
-      mag = chargeMatch[1];
-      sign = chargeMatch[2];
-    } else {
-      sign = chargeMatch[1];
-      mag = chargeMatch[2];
-    }
-    charge = (sign === '+' ? 1 : -1) * (mag ? parseInt(mag, 10) : 1);
-    body = body.slice(0, body.length - chargeMatch[0].length);
-  }
+  if (!input) throw new FormulaError('Enter a formula');
+  const { body, charge } = splitCharge(input);
+  if (body === 'e') return { input, composition: {}, charge };
 
   const parts = body.split(/[·•.*]/);
   const composition: Composition = {};
@@ -97,7 +139,7 @@ function parseGroup(s: string): Composition {
       const top = stack[stack.length - 1].comp;
       top[sym] = (top[sym] ?? 0) + n;
     } else {
-      throw new FormulaError(`Unexpected character '${ch}' at position ${i + 1}`);
+      throw new FormulaError(/[a-z]/.test(ch) ? `'${ch}' does not start an element. Element symbols begin with a capital letter` : `Unexpected character '${ch}'`);
     }
   }
   if (stack.length !== 1) throw new FormulaError('Unclosed bracket');

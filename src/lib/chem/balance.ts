@@ -18,14 +18,14 @@ export interface BalanceResult {
 export class BalanceError extends Error {}
 
 export function splitEquation(eq: string): { left: string[]; right: string[] } {
-  const parts = eq.split(/\s*(?:<=>|<->|->|→|⟶|=>|=)\s*/);
-  if (parts.length !== 2) throw new BalanceError('Use exactly one arrow, e.g. "H2 + O2 -> H2O"');
+  const parts = eq.replace(/[−–]/g, '-').split(/\s*(?:<=>|<->|⇌|-+>|→|⟶|=>|=)\s*/);
+  if (parts.length !== 2) throw new BalanceError('Write one arrow between both sides, for example H2 + O2 -> H2O');
   // A '+' separates species only when the next token starts a new formula,
-  // so ion charges like Fe+3, NH4+ or Cu^2+ survive.
+  // so ion charges like Fe3+, NH4+ or H+ (aq) survive.
   const split = (side: string) =>
     side
-      .split(/\+(?=\s*\d*\s*[A-Z([{])/)
-      .map((s) => s.trim().replace(/^\d+\s*(?=[A-Z([])/, '')) // strip user supplied coefficients
+      .split(/\+(?!\s*\((?:aq|s|l|g)\))(?=\s*\d*\s*(?:[A-Z([{]|e\s*\^?-|e⁻))/)
+      .map((s) => s.trim().replace(/^\d+\s*(?=[A-Z([e])/, '')) // strip user supplied coefficients
       .filter(Boolean);
   const left = split(parts[0]);
   const right = split(parts[1]);
