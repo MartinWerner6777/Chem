@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useEffect, type ReactNode } from 'react';
+import { Component, Suspense, useEffect, type ReactNode } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { CommandPalette } from './components/CommandPalette';
 import { Toasts } from './components/Toasts';
@@ -7,10 +7,9 @@ import { TopBar } from './components/TopBar';
 import { MODULES, moduleById } from './modules/registry';
 import { useApp } from './store/app';
 
-const AIPanel = lazy(() => import('./components/AIPanel'));
 
 export default function App() {
-  const { module, theme, setPalette, paletteOpen, aiOpen, setAi, setModule } = useApp();
+  const { module, theme, setPalette, paletteOpen, setModule } = useApp();
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -28,9 +27,6 @@ export default function App() {
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPalette(!useApp.getState().paletteOpen);
-      } else if (mod && e.key.toLowerCase() === 'j') {
-        e.preventDefault();
-        setAi(!useApp.getState().aiOpen);
       } else if (e.altKey && /^Digit[1-8]$/.test(e.code)) {
         // e.code keeps this layout independent (Alt+4 is "¢" on a Mac keyboard)
         const m = MODULES.find((x) => x.key === e.code.slice(5));
@@ -45,7 +41,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [setPalette, setAi, setModule]);
+  }, [setPalette, setModule]);
 
   const Active = moduleById(module).component;
 
@@ -62,11 +58,6 @@ export default function App() {
           </ErrorBoundary>
         </main>
       </div>
-      {aiOpen && (
-        <Suspense fallback={null}>
-          <AIPanel />
-        </Suspense>
-      )}
       {paletteOpen && <CommandPalette />}
       <Toasts />
     </div>

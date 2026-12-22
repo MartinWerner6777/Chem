@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/MartinWerner6777/Chem/actions/workflows/ci.yml/badge.svg)](https://github.com/MartinWerner6777/Chem/actions/workflows/ci.yml) [![Live demo](https://img.shields.io/badge/demo-134252.vercel.app-0b0b0b?logo=vercel)](https://134252.vercel.app)
 
-A compact browser workspace for molecular visualization, lab setup design, spectroscopy, stoichiometry and process economics. Every calculation runs locally in the browser. The only network calls go to the public PubChem API and, if you connect it, the Claude API.
+A compact browser workspace for molecular visualization, lab setup design, spectroscopy, stoichiometry and process economics. Every calculation runs locally in the browser. The only network calls go to the public PubChem API.
 
 ## Run it
 
@@ -27,27 +27,15 @@ Node 20 or newer is required. The first `npm run dev` copies the RDKit WebAssemb
 | Periodic Table | All 118 elements, shell diagrams, heatmaps for electronegativity, radius, ionization energy and more |
 | Process Economics | Levelized cost of green hydrogen and green ammonia against a grey SMR benchmark with CO₂ price, cost structure, electricity price sweep with break even point, CO₂ parity price and a ±20 % tornado sensitivity, CSV and JSON export |
 | Lab Report | Printable A4 summary of the session with compound data, structure, peak table, apparatus diagram, cost scenario and free observations, export to PDF via the print dialog or to Markdown |
-| Assistant | Side panel backed by Claude that sees the active molecule, spectrum peaks and module state, streams answers and shows exactly which context it sends |
 
-The active molecule travels between modules. Send it to PyMolPredict for descriptors, to Stoichiometry as a formula, to the Lab Designer as a flask label or to the assistant as context.
+The active molecule travels between modules. Send it to PyMolPredict for descriptors, to Stoichiometry as a formula or to the Lab Designer as a flask label.
 
 ## Keyboard
 
 | Keys | Action |
 | --- | --- |
 | Ctrl K or ⌘ K | Command palette |
-| Ctrl J or ⌘ J | Assistant |
-| Alt 1 to Alt 8 | Switch module |
 | Delete, Ctrl Z, Ctrl Shift Z, Ctrl D | Remove, undo, redo and duplicate in the Lab Designer |
-
-## Assistant and privacy
-
-The assistant is off until you connect it. There are two ways.
-
-1. **Own API key.** Paste an Anthropic key in the panel settings. It stays in `sessionStorage` and is gone when the tab closes, unless you tick "Remember on this device", which moves it to `localStorage`. Requests go straight from the browser to the Anthropic API.
-2. **Backend proxy.** Point the panel at any endpoint that speaks the Anthropic Messages API and adds the key on the server. The browser never holds a key. This is the right choice for any shared or public deployment.
-
-Default model is Claude Opus 5.5, Sonnet 5.5 and Haiku 5.5 are selectable. Direct requests enable server side refusal fallback, a refusal is shown as such and never replaced with a made up answer. The panel lists the context it attaches and lets you switch each part off. Messages and that context are processed by Anthropic in the USA, so do not send personal data or confidential results. Without a configured key or proxy the panel explains the setup and shows no answers at all.
 
 ## Engineering notes
 
