@@ -1,5 +1,7 @@
 # ChemLab Studio
 
+[![CI](https://github.com/MartinWerner6777/Chem/actions/workflows/ci.yml/badge.svg)](https://github.com/MartinWerner6777/Chem/actions/workflows/ci.yml) [![Live demo](https://img.shields.io/badge/demo-134252.vercel.app-0b0b0b?logo=vercel)](https://134252.vercel.app)
+
 A compact browser workspace for molecular visualization, lab setup design, spectroscopy, stoichiometry and process economics. Every calculation runs locally in the browser. The only network calls go to the public PubChem API and, if you connect it, the Claude API.
 
 ## Run it
