@@ -1,615 +1,374 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowRightLeft, Beaker, Calculator, Droplets, Gauge, Scale, Sigma } from 'lucide-react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import { useApp } from '../../store/app';
+import { useWorkspace } from '../../lib/workspace';
 import { balanceEquation, type BalanceResult } from '../../lib/chem/balance';
 import { massBreakdown, molarMass } from '../../lib/chem/formula';
 import {
   CONC_UNITS, MASS_UNITS, PRESSURE_UNITS, VOLUME_UNITS, dilution, fmt, idealGas, limitingReagent, massForSolution, molarity, pH, serialDilution,
-  type AcidBaseKind, type ConcUnit, type DilutionSolveFor, type GasSolveFor, type MassUnit, type PressureUnit, type VolumeUnit,
+  type AcidBaseKind, type CalcStep, type ConcUnit, type DilutionSolveFor, type GasSolveFor, type MassUnit, type PressureUnit, type VolumeUnit,
 } from '../../lib/chem/calculators';
-import { Badge, Button, ErrorNote, Field, Input, NumberInput, Panel, Select, StepList, Tabs } from '../../components/ui';
+import { Badge, ErrorNote, Field, Input, Note, NumberInput, Page, Result, Section, Segmented, Select, StepList, Suggestions, Tabs, UnitInput } from '../../components/ui';
 import { Formula } from '../../components/Formula';
 
-type Tab = 'balance' | 'mass' | 'solution' | 'limiting' | 'ph' | 'gas';
+type Num = number | '';
+const TABS = [
+  { id: 'balance', label: 'Balance' },
+  { id: 'mass', label: 'Molar mass' },
+  { id: 'solution', label: 'Solutions' },
+  { id: 'limiting', label: 'Yield' },
+  { id: 'ph', label: 'pH' },
+  { id: 'gas', label: 'Gases' },
+] as const;
+type Tab = (typeof TABS)[number]['id'];
+
+const units = <T extends object>(o: T) => Object.keys(o) as (keyof T & string)[];
+const num = (v: Num) => (v === '' ? undefined : v);
+
+/** Runs a calculation and turns a thrown message into something the page can show. */
+function attempt<T>(fn: () => T): { r: T | null; err: string | null } {
+  try {
+    return { r: fn(), err: null };
+  } catch (e) {
+    return { r: null, err: (e as Error).message };
+  }
+}
 
 export default function StoichModule() {
-  const [tab, setTab] = useState<Tab>('balance');
-  const [prefill, setPrefill] = useState<string | null>(null);
-  const [balancePrefill, setBalancePrefill] = useState<string | null>(null);
-  const consumeStoichPrefill = useApp((s) => s.consumeStoichPrefill);
-  const stoichPrefill = useApp((s) => s.stoichPrefill);
-  const consumeIntent = useApp((s) => s.consumeIntent);
-  const intent = useApp((s) => s.intent);
+  const [tab, setTab] = useWorkspace<Tab>('calc.tab', 'balance');
+  const [eq, setEq] = useWorkspace('calc.equation', 'KMnO4 + HCl -> KCl + MnCl2 + H2O + Cl2');
+  const [formula, setFormula] = useWorkspace('calc.formula', 'CuSO4·5H2O');
+  const [solute, setSolute] = useWorkspace('calc.solute', 'NaCl');
+  const { stoichPrefill, consumeStoichPrefill, intent, consumeIntent } = useApp();
 
   useEffect(() => {
     const p = consumeStoichPrefill();
     if (p) {
-      setPrefill(p.formula);
-      setTab('mass');
+      setFormula(p.formula);
+      setSolute(p.formula);
+      setTab('solution');
     }
-  }, [stoichPrefill, consumeStoichPrefill]);
+  }, [stoichPrefill, consumeStoichPrefill, setFormula, setSolute, setTab]);
   useEffect(() => {
-    const i = consumeIntent('balance');
-    if (i) {
-      setBalancePrefill(i.eq);
+    const b = consumeIntent('balance');
+    if (b) {
+      setEq(b.eq);
       setTab('balance');
     }
-  }, [intent, consumeIntent]);
+    const t = consumeIntent('tab');
+    if (t && TABS.some((x) => x.id === t.tab)) setTab(t.tab as Tab);
+  }, [intent, consumeIntent, setEq, setTab]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-line px-3 py-2">
-        <Tabs<Tab>
-          value={tab}
-          onChange={setTab}
-          items={[
-            { id: 'balance', label: 'Balancer', icon: <ArrowRightLeft size={12} /> },
-            { id: 'mass', label: 'Molar mass', icon: <Scale size={12} /> },
-            { id: 'solution', label: 'Solutions', icon: <Beaker size={12} /> },
-            { id: 'limiting', label: 'Limiting reagent', icon: <Sigma size={12} /> },
-            { id: 'ph', label: 'pH', icon: <Droplets size={12} /> },
-            { id: 'gas', label: 'Ideal gas', icon: <Gauge size={12} /> },
-          ]}
-        />
-      </div>
-      <div className="min-h-0 flex-1 overflow-auto p-3">
-        {tab === 'balance' && <Balancer initial={balancePrefill} />}
-        {tab === 'mass' && <MolarMassCalc initial={prefill} />}
-        {tab === 'solution' && <Solutions initialFormula={prefill} />}
-        {tab === 'limiting' && <Limiting />}
-        {tab === 'ph' && <PHCalc />}
-        {tab === 'gas' && <GasCalc />}
-      </div>
-    </div>
+    <Page title="Calculations" tabs={<Tabs<Tab> label="Calculation" value={tab} onChange={setTab} items={[...TABS]} className="mt-1" />}>
+      {tab === 'balance' && <Balancer eq={eq} setEq={setEq} />}
+      {tab === 'mass' && <MolarMass f={formula} setF={setFormula} />}
+      {tab === 'solution' && <Solutions formula={solute} setFormula={setSolute} />}
+      {tab === 'limiting' && <Yield />}
+      {tab === 'ph' && <Acidity />}
+      {tab === 'gas' && <Gas />}
+    </Page>
   );
 }
 
-const EXAMPLES = [
-  'C3H8 + O2 -> CO2 + H2O',
-  'KMnO4 + HCl -> KCl + MnCl2 + H2O + Cl2',
-  'MnO4- + Fe+2 + H+ -> Mn+2 + Fe+3 + H2O',
-  'Ca3(PO4)2 + SiO2 + C -> CaSiO3 + P4 + CO',
-  'N2 + H2 -> NH3',
-  'CuSO4·5H2O -> CuSO4 + H2O',
-];
-
-function Balancer({ initial }: { initial: string | null }) {
-  const [eq, setEq] = useState(initial ?? EXAMPLES[1]);
-  useEffect(() => {
-    if (initial) setEq(initial);
-  }, [initial]);
-  const { result, error } = useMemo(() => {
-    try {
-      return { result: balanceEquation(eq), error: null };
-    } catch (e) {
-      return { result: null, error: (e as Error).message };
-    }
-  }, [eq]);
-
+/** Question and answer on the left, the way there on the right. */
+function Sheet({ children, side }: { children: ReactNode; side?: ReactNode }) {
   return (
-    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_380px]">
-      <Panel title="Equation balancer" actions={<Badge tone="accent">exact rational null space</Badge>}>
-        <Field label="Unbalanced equation" hint="use -> or =, separate species with +">
-          <Input value={eq} onChange={(e) => setEq(e.target.value)} className="h-9 font-mono text-[13.5px]" spellCheck={false} />
-        </Field>
-        <div className="mt-2 flex flex-wrap gap-1">
-          {EXAMPLES.map((x) => (
-            <button key={x} onClick={() => setEq(x)} className="rounded border border-line px-1.5 py-[1px] font-mono text-[11px] text-muted hover:border-line-strong hover:text-fg">
-              {x}
-            </button>
-          ))}
-        </div>
-        <div className="mt-4">
-          {error && <ErrorNote>{error}</ErrorNote>}
-          {result && <BalancedView r={result} />}
-        </div>
-      </Panel>
-      {result && <MatrixView r={result} />}
+    <div className="grid min-h-full lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)]">
+      <div className="max-w-4xl space-y-6 px-4 py-6 md:px-6">{children}</div>
+      {side && <div className="border-t border-line px-4 py-6 md:px-6 lg:border-t-0 lg:border-l">{side}</div>}
     </div>
   );
 }
+const Steps = ({ steps }: { steps?: CalcStep[] }) => <Section title="How it is calculated">{steps ? <StepList steps={steps} /> : <p className="text-muted">The steps appear here once the input is complete.</p>}</Section>;
 
-function BalancedView({ r }: { r: BalanceResult }) {
+const EQUATIONS = ['C3H8 + O2 -> CO2 + H2O', 'MnO4- + Fe2+ + H+ -> Mn2+ + Fe3+ + H2O', 'Ca3(PO4)2 + SiO2 + C -> CaSiO3 + P4 + CO', 'N2 + H2 -> NH3'];
+
+function EquationText({ r }: { r: BalanceResult }) {
   const side = (arr: { formula: string; coef: number }[]) =>
     arr.map((x, i) => (
       <span key={i}>
-        {i > 0 && <span className="mx-2 text-faint">+</span>}
-        {x.coef !== 1 && <span className="mr-0.5 text-accent">{x.coef}</span>}
-        <Formula f={x.formula} />
+        {i > 0 && <span className="mx-2 text-muted">+</span>}
+        <span className="inline-block">{x.coef !== 1 && <span className="mr-1 font-semibold text-accent">{x.coef}</span>}<Formula f={x.formula} /></span>
       </span>
     ));
-  const massIn = r.reactants.reduce((s, x) => s + x.coef * safeMass(x.formula), 0);
-  const massOut = r.products.reduce((s, x) => s + x.coef * safeMass(x.formula), 0);
-  return (
-    <div className="space-y-3">
-      <div className="rounded-lg border border-line bg-bg px-4 py-4 text-center text-[20px] leading-relaxed tracking-tight">
-        {side(r.reactants)}
-        <span className="mx-3 text-faint">→</span>
-        {side(r.products)}
-      </div>
-      <div className="grid gap-2 sm:grid-cols-3">
-        <MiniStat label="Mass in" value={`${fmt(massIn, 7)} g`} />
-        <MiniStat label="Mass out" value={`${fmt(massOut, 7)} g`} />
-        <MiniStat label="Δ mass" value={Math.abs(massOut - massIn) < 1e-9 ? "0 g" : `${(massOut - massIn).toExponential(1)} g`} tone={Math.abs(massOut - massIn) < 1e-6 ? 'ok' : 'err'} />
-      </div>
-      <table className="w-full text-[12px]">
-        <thead>
-          <tr className="text-left text-[11px] text-faint uppercase">
-            <th className="py-1 font-medium">Species</th>
-            <th className="font-medium">Coef.</th>
-            <th className="text-right font-medium">M (g/mol)</th>
-            <th className="text-right font-medium">Mass per eq. (g)</th>
-          </tr>
-        </thead>
-        <tbody className="tabular font-mono">
-          {[...r.reactants, ...r.products].map((x, i) => (
-            <tr key={i} className="border-t border-line/60">
-              <td className="py-1 font-sans">
-                <Formula f={x.formula} />
-              </td>
-              <td>{x.coef}</td>
-              <td className="text-right">{fmt(safeMass(x.formula), 7)}</td>
-              <td className="text-right">{fmt(x.coef * safeMass(x.formula), 7)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+  return <>{side(r.reactants)}<span className="mx-3 text-muted">→</span>{side(r.products)}</>;
 }
 
-function safeMass(f: string) {
-  try {
-    return molarMass(f);
-  } catch {
-    return NaN;
-  }
-}
-
-function MatrixView({ r }: { r: BalanceResult }) {
+function Balancer({ eq, setEq }: { eq: string; setEq: (s: string) => void }) {
+  const { r, err } = useMemo(() => attempt(() => balanceEquation(eq)), [eq]);
+  const species = r ? [...r.reactants, ...r.products] : [];
   return (
-    <Panel title="Composition matrix A · x = 0">
-      <p className="mb-2 text-[12px] text-muted">Rows are elements{r.matrix.elements.includes('charge') ? ' and charge' : ''}, columns are species. Products enter with a negative sign. The coefficient vector spans the one dimensional null space of A.</p>
-      <div className="overflow-x-auto">
-        <table className="tabular w-full font-mono text-[11.5px]">
-          <thead>
-            <tr>
-              <th />
-              {r.matrix.species.map((s, i) => (
-                <th key={i} className="px-1 py-1 text-right font-medium text-muted">
-                  <Formula f={s} />
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {r.matrix.rows.map((row, i) => (
-              <tr key={i} className="border-t border-line/60">
-                <td className="pr-2 font-sans text-muted">{r.matrix.elements[i]}</td>
-                {row.map((v, j) => (
-                  <td key={j} className={`px-1 py-0.5 text-right ${v === 0 ? 'text-faint' : v < 0 ? 'text-warn' : ''}`}>
-                    {v}
-                  </td>
-                ))}
-              </tr>
-            ))}
-            <tr className="border-t border-line-strong">
-              <td className="pr-2 font-sans text-accent">x</td>
-              {[...r.reactants, ...r.products].map((x, j) => (
-                <td key={j} className="px-1 py-0.5 text-right text-accent">
-                  {x.coef}
-                </td>
-              ))}
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div className="mt-3 text-[11px] font-medium text-faint uppercase">Conservation check</div>
-      <div className="mt-1 flex flex-wrap gap-1">
-        {r.verification.map((v) => (
-          <Badge key={v.element} tone={v.left === v.right ? 'ok' : 'err'}>
-            {v.element} {v.left} = {v.right}
-          </Badge>
-        ))}
-      </div>
-    </Panel>
-  );
-}
-
-function MiniStat({ label, value, tone }: { label: string; value: string; tone?: 'ok' | 'err' }) {
-  return (
-    <div className="rounded-md border border-line bg-panel-2 px-2.5 py-1.5">
-      <div className="text-[10.5px] text-faint uppercase">{label}</div>
-      <div className={`tabular font-mono text-[13px] ${tone === 'ok' ? 'text-ok' : tone === 'err' ? 'text-err' : ''}`}>{value}</div>
-    </div>
-  );
-}
-
-function MolarMassCalc({ initial }: { initial: string | null }) {
-  const [f, setF] = useState(initial ?? 'CuSO4·5H2O');
-  useEffect(() => {
-    if (initial) setF(initial);
-  }, [initial]);
-  const { data, error } = useMemo(() => {
-    try {
-      return { data: massBreakdown(f), error: null };
-    } catch (e) {
-      return { data: null, error: (e as Error).message };
-    }
-  }, [f]);
-  return (
-    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_340px]">
-      <Panel title="Molar mass and composition" actions={<Badge>IUPAC 2021 atomic weights</Badge>}>
-        <Field label="Formula" hint="parentheses, brackets, hydrates (· or *), charges">
-          <Input value={f} onChange={(e) => setF(e.target.value)} className="h-9 font-mono text-[13.5px]" spellCheck={false} />
-        </Field>
-        <div className="mt-3">
-          {error && <ErrorNote>{error}</ErrorNote>}
-          {data && (
+    <Sheet
+      side={
+        <Section title="How it is calculated">
+          {r ? (
             <>
-              <div className="flex items-baseline gap-3">
-                <span className="text-[22px]"><Formula f={f} /></span>
-                <span className="tabular font-mono text-[22px] text-accent">{data.total.toFixed(4)}</span>
-                <span className="text-muted">g/mol</span>
+              <p className="mb-3 text-muted">Each row counts one element{r.matrix.elements.includes('charge') ? ' or the charge' : ''}, products count negative. The coefficients are the smallest whole numbers that bring every row to zero.</p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead><tr className="border-b border-control"><th />{r.matrix.species.map((s, i) => <th key={i} className="px-1.5 py-1.5 text-right font-medium"><Formula f={s} /></th>)}</tr></thead>
+                  <tbody>
+                    {r.matrix.rows.map((row, i) => (
+                      <tr key={i} className="border-b border-line">
+                        <th className="py-1.5 pr-2 text-left font-medium">{r.matrix.elements[i]}</th>
+                        {row.map((v, j) => <td key={j} className={`px-1.5 text-right ${v === 0 ? 'text-muted' : ''}`}>{v}</td>)}
+                      </tr>
+                    ))}
+                    <tr className="font-semibold text-accent"><th className="py-1.5 pr-2 text-left">Coefficient</th>{species.map((x, j) => <td key={j} className="px-1.5 text-right">{x.coef}</td>)}</tr>
+                  </tbody>
+                </table>
               </div>
-              <table className="mt-3 w-full text-[12px]">
-                <thead>
-                  <tr className="text-left text-[11px] text-faint uppercase">
-                    <th className="py-1 font-medium">Element</th>
-                    <th className="text-right font-medium">Count</th>
-                    <th className="text-right font-medium">Atomic mass</th>
-                    <th className="text-right font-medium">Subtotal</th>
-                    <th className="w-[35%] pl-4 font-medium">Mass fraction</th>
+            </>
+          ) : <p className="text-muted">The matrix appears here once the equation can be read.</p>}
+        </Section>
+      }
+    >
+      <Field label="Equation" hint="-> or = as arrow, ions as Fe3+ or SO4^2-">
+        <Input value={eq} onChange={(e) => setEq(e.target.value)} className="h-12 text-lg" spellCheck={false} autoCapitalize="off" autoCorrect="off" />
+      </Field>
+      <Suggestions items={EQUATIONS.map((e) => ({ label: e.replace('->', '→'), value: e }))} onPick={setEq} />
+      <ErrorNote>{err}</ErrorNote>
+      {r && (
+        <>
+          <Result label="Balanced equation" value={<EquationText r={r} />}>
+            <Badge tone="ok">{r.verification.map((v) => v.element).join(', ')} equal on both sides</Badge>
+          </Result>
+          <Section title="Amounts per mole of reaction">
+            <table className="w-full">
+              <thead><tr className="border-b border-control text-left text-sm"><th className="py-1.5 font-medium">Substance</th><th className="text-right font-medium">Amount</th><th className="text-right font-medium">Molar mass</th><th className="text-right font-medium">Mass</th></tr></thead>
+              <tbody>
+                {species.map((x, i) => (
+                  <tr key={i} className="border-b border-line">
+                    <td className="py-1.5"><Formula f={x.formula} /></td>
+                    <td className="text-right">{x.coef} mol</td>
+                    <td className="text-right">{fmt(molarMass(x.formula), 6)} g/mol</td>
+                    <td className="text-right font-medium">{fmt(x.coef * molarMass(x.formula), 6)} g</td>
                   </tr>
-                </thead>
-                <tbody className="tabular font-mono">
-                  {data.rows.map((r) => (
-                    <tr key={r.symbol} className="border-t border-line/60">
-                      <td className="py-1 font-sans font-medium">{r.symbol}</td>
-                      <td className="text-right">{r.count}</td>
-                      <td className="text-right">{r.atomicMass}</td>
-                      <td className="text-right">{r.subtotal.toFixed(4)}</td>
-                      <td className="pl-4">
-                        <div className="flex items-center gap-2">
-                          <div className="h-1.5 flex-1 rounded bg-line">
-                            <div className="h-full rounded bg-accent" style={{ width: `${r.massFraction * 100}%` }} />
-                          </div>
-                          <span className="w-14 text-right">{(r.massFraction * 100).toFixed(2)}%</span>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                ))}
+              </tbody>
+            </table>
+          </Section>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+function MolarMass({ f, setF }: { f: string; setF: (s: string) => void }) {
+  const { r, err } = useMemo(() => attempt(() => massBreakdown(f)), [f]);
+  const steps = r?.rows.map((x) => ({ label: x.symbol, expr: `${x.count} × ${x.atomicMass} g/mol`, value: `${x.subtotal.toFixed(3)} g/mol` }));
+  return (
+    <Sheet side={<Steps steps={steps && [...steps, { label: 'Sum', expr: 'All contributions added', value: `${r!.total.toFixed(3)} g/mol` }]} />}>
+      <Field label="Formula" hint="with brackets, hydrates and charges">
+        <Input value={f} onChange={(e) => setF(e.target.value)} className="h-12 text-lg" spellCheck={false} autoCapitalize="off" autoCorrect="off" />
+      </Field>
+      <Suggestions items={['Ca(OH)2', 'K4[Fe(CN)6]', 'C6H12O6', 'CuSO4·5H2O'].map((x) => ({ label: <Formula f={x} />, value: x }))} onPick={setF} />
+      <ErrorNote>{err}</ErrorNote>
+      {r && (
+        <>
+          <Result label={<>Molar mass of <Formula f={f} /></>} value={r.total.toFixed(3)} unit="g/mol" />
+          <Section title="Share by mass">
+            <ul>
+              {r.rows.map((x) => (
+                <li key={x.symbol} className="grid grid-cols-[3rem_1fr_4.5rem] items-center gap-3 py-1.5">
+                  <span className="font-medium">{x.symbol}</span>
+                  <span className="h-3 rounded-sm bg-s1" style={{ width: `${Math.max(0.5, x.massFraction * 100)}%` }} />
+                  <span className="text-right">{(x.massFraction * 100).toFixed(2)} %</span>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+function Solutions({ formula, setFormula }: { formula: string; setFormula: (s: string) => void }) {
+  const [mode, setMode] = useWorkspace<'prepare' | 'molarity' | 'dilute' | 'series'>('calc.solutionMode', 'prepare');
+  const [v, setV] = useWorkspace('calc.solution', { mass: 5 as Num, massUnit: 'g' as MassUnit, vol: 250 as Num, volUnit: 'mL' as VolumeUnit, conc: 0.1 as Num, concUnit: 'M' as ConcUnit });
+  const [solve, setSolve] = useWorkspace<DilutionSolveFor>('calc.dilutionFor', 'V1');
+  const [d, setD] = useWorkspace<Record<DilutionSolveFor, Num>>('calc.dilution', { c1: 12, V1: '', c2: 1, V2: 500 });
+  const [du, setDu] = useWorkspace('calc.dilutionUnits', { c: 'M' as ConcUnit, V: 'mL' as VolumeUnit });
+  const [s, setS] = useWorkspace<{ c0: Num; f: Num; n: Num }>('calc.series', { c0: 1, f: 10, n: 6 });
+
+  const concText = { M: 'mol/L', mM: 'mmol/L', uM: 'µmol/L', nM: 'nmol/L' }[du.c];
+  const volText = { L: 'L', mL: 'mL', uL: 'µL', m3: 'm³' }[du.V];
+  const prep = attempt(() => massForSolution({ formula, conc: Number(v.conc), concUnit: v.concUnit, volume: Number(v.vol), volumeUnit: v.volUnit }));
+  const molar = attempt(() => molarity({ formula, mass: Number(v.mass), massUnit: v.massUnit, volume: Number(v.vol), volumeUnit: v.volUnit }));
+  const dil = attempt(() => {
+    const r = dilution({ c1: num(d.c1), V1: num(d.V1), c2: num(d.c2), V2: num(d.V2) }, solve);
+    const all = { ...d, [solve]: r.values.result };
+    if (Number(all.c2) > Number(all.c1)) throw new Error('The target is more concentrated than the stock. Diluting cannot do that.');
+    return r;
+  });
+  const series = attempt(() => serialDilution(Number(s.c0), Number(s.f), Number(s.n)));
+  const steps = mode === 'prepare' ? prep.r?.steps : mode === 'molarity' ? molar.r?.steps : mode === 'dilute' ? dil.r?.steps : series.r?.slice(1).map((x) => ({ label: `Step ${x.step}`, expr: `previous ÷ ${s.f}`, value: fmt(x.conc, 4) }));
+  const NAMES: Record<DilutionSolveFor, string> = { c1: 'Stock concentration', V1: 'Stock volume', c2: 'Final concentration', V2: 'Final volume' };
+
+  return (
+    <Sheet side={<Steps steps={steps} />}>
+      <div className="overflow-x-auto">
+        <Segmented label="Task" value={mode} onChange={setMode} items={[{ id: 'prepare', label: 'Weigh in' }, { id: 'molarity', label: 'Concentration' }, { id: 'dilute', label: 'Dilute' }, { id: 'series', label: 'Series' }]} />
+      </div>
+      {(mode === 'prepare' || mode === 'molarity') && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Substance"><Input value={formula} onChange={(e) => setFormula(e.target.value)} spellCheck={false} autoCapitalize="off" /></Field>
+            {mode === 'prepare'
+              ? <Field label="Concentration"><UnitInput value={v.conc} onChange={(conc) => setV({ ...v, conc })} unit={v.concUnit} units={units(CONC_UNITS)} onUnit={(concUnit) => setV({ ...v, concUnit })} /></Field>
+              : <Field label="Mass"><UnitInput value={v.mass} onChange={(mass) => setV({ ...v, mass })} unit={v.massUnit} units={units(MASS_UNITS)} onUnit={(massUnit) => setV({ ...v, massUnit })} /></Field>}
+            <Field label="Volume"><UnitInput value={v.vol} onChange={(vol) => setV({ ...v, vol })} unit={v.volUnit} units={units(VOLUME_UNITS)} onUnit={(volUnit) => setV({ ...v, volUnit })} /></Field>
+          </div>
+          <ErrorNote>{mode === 'prepare' ? prep.err : molar.err}</ErrorNote>
+          {mode === 'prepare' && prep.r && <Result label={<>Weigh in this much <Formula f={formula} /></>} value={fmt(prep.r.values.g)} unit="g">Dissolve it in less solvent first, then fill up to {v.vol} {v.volUnit === 'uL' ? 'µL' : v.volUnit}.</Result>}
+          {mode === 'molarity' && molar.r && <Result label="Concentration" value={fmt(molar.r.values.M)} unit="mol/L" />}
+        </>
+      )}
+      {mode === 'dilute' && (
+        <>
+          <Field label="Looking for"><Select className="w-full sm:w-64" value={solve} onChange={(e) => setSolve(e.target.value as DilutionSolveFor)}>{units(NAMES).map((k) => <option key={k} value={k}>{NAMES[k]}</option>)}</Select></Field>
+          <div className="grid gap-4 sm:grid-cols-3">
+            {units(NAMES).filter((k) => k !== solve).map((k) => (
+              <Field key={k} label={NAMES[k]}>
+                {k.startsWith('c')
+                  ? <UnitInput value={d[k]} onChange={(x) => setD({ ...d, [k]: x })} unit={du.c} units={units(CONC_UNITS)} onUnit={(c) => setDu({ ...du, c })} />
+                  : <UnitInput value={d[k]} onChange={(x) => setD({ ...d, [k]: x })} unit={du.V} units={units(VOLUME_UNITS)} onUnit={(V) => setDu({ ...du, V })} />}
+              </Field>
+            ))}
+          </div>
+          <ErrorNote>{dil.err}</ErrorNote>
+          {dil.r && (
+            <Result label={NAMES[solve]} value={fmt(dil.r.values.result)} unit={solve.startsWith('c') ? concText : volText}>
+              {solve === 'V1' && d.V2 !== '' && `Fill up with ${fmt(d.V2 - dil.r.values.result)} ${volText} of solvent. For concentrated acids, add the acid to the water.`}
+            </Result>
+          )}
+        </>
+      )}
+      {mode === 'series' && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Stock concentration"><UnitInput value={s.c0} onChange={(c0) => setS({ ...s, c0 })} unit="mol/L" /></Field>
+            <Field label="Factor per step"><NumberInput value={s.f} onChange={(f) => setS({ ...s, f })} /></Field>
+            <Field label="Steps"><NumberInput value={s.n} onChange={(n) => setS({ ...s, n })} step={1} min={1} max={20} /></Field>
+          </div>
+          <ErrorNote>{series.err}</ErrorNote>
+          {series.r && (
+            <>
+              <Result label="Transfer for every step" value={fmt(1000 / Number(s.f), 4)} unit="µL">into {fmt(1000 - 1000 / Number(s.f), 4)} µL of solvent gives 1 mL per tube.</Result>
+              <div className="overflow-x-auto">
+                <table className="w-full"><thead><tr className="border-b border-control text-sm"><th className="py-1.5 text-left font-medium">Tube</th><th className="text-right font-medium">Concentration</th><th className="text-right font-medium">Diluted</th></tr></thead>
+                  <tbody>{series.r.map((x) => <tr key={x.step} className="border-b border-line"><td className="py-1.5">{x.step === 0 ? 'Stock' : x.step}</td><td className="text-right font-medium">{fmt(x.conc, 4)} mol/L</td><td className="text-right">1 to {fmt(x.totalFactor, 4)}</td></tr>)}</tbody>
+                </table>
+              </div>
             </>
           )}
-        </div>
-      </Panel>
-      {data && (
-        <Panel title="Steps">
-          <StepList
-            steps={[
-              { label: 'Parse formula', expr: Object.entries(data.parsed.composition).map(([k, v]) => `${k}×${v}`).join('  ') },
-              ...data.rows.map((r) => ({ label: `${r.symbol} contribution`, expr: `${r.count} × ${r.atomicMass}`, value: r.subtotal.toFixed(4) })),
-              { label: 'Sum', expr: data.rows.map((r) => r.subtotal.toFixed(3)).join(' + '), value: `${data.total.toFixed(4)} g/mol` },
-            ]}
-          />
-        </Panel>
+        </>
       )}
-    </div>
+    </Sheet>
   );
 }
 
-function useCalc<T>(fn: () => T, deps: unknown[]): { r: T | null; err: string | null } {
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => {
-    try {
-      return { r: fn(), err: null };
-    } catch (e) {
-      return { r: null, err: (e as Error).message };
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-}
-
-const num = (v: number | '') => (v === '' ? undefined : v);
-
-function Solutions({ initialFormula }: { initialFormula: string | null }) {
-  const [mode, setMode] = useState<'molarity' | 'prepare'>('prepare');
-  const [formula, setFormula] = useState(initialFormula ?? 'NaCl');
-  const [mass, setMass] = useState<number | ''>(5.844);
-  const [massUnit, setMassUnit] = useState<MassUnit>('g');
-  const [vol, setVol] = useState<number | ''>(250);
-  const [volUnit, setVolUnit] = useState<VolumeUnit>('mL');
-  const [conc, setConc] = useState<number | ''>(0.1);
-  const [concUnit, setConcUnit] = useState<ConcUnit>('M');
-
-  const mol = useCalc(
-    () => (mode === 'molarity' ? molarity({ formula, mass: Number(mass), massUnit, volume: Number(vol), volumeUnit: volUnit }) : massForSolution({ formula, conc: Number(conc), concUnit, volume: Number(vol), volumeUnit: volUnit })),
-    [mode, formula, mass, massUnit, vol, volUnit, conc, concUnit],
-  );
-
-  // dilution
-  const [solve, setSolve] = useState<DilutionSolveFor>('V1');
-  const [d, setD] = useState<{ c1: number | ''; V1: number | ''; c2: number | ''; V2: number | '' }>({ c1: 12, V1: '', c2: 1, V2: 500 });
-  const dil = useCalc(() => dilution({ c1: num(d.c1), V1: num(d.V1), c2: num(d.c2), V2: num(d.V2) }, solve), [d, solve]);
-
-  // serial
-  const [s0, setS0] = useState<number | ''>(1);
-  const [sf, setSf] = useState<number | ''>(10);
-  const [sn, setSn] = useState<number | ''>(6);
-  const serial = useCalc(() => serialDilution(Number(s0), Number(sf), Math.min(20, Number(sn))), [s0, sf, sn]);
-
+function Yield() {
+  const [eq, setEq] = useWorkspace('calc.yieldEquation', 'Fe2O3 + CO -> Fe + CO2');
+  const [masses, setMasses] = useWorkspace<Record<string, Num>>('calc.yieldMasses', { Fe2O3: 100, CO: 50 });
+  const [wanted, setWanted] = useWorkspace('calc.yieldProduct', 'Fe');
+  const [actual, setActual] = useWorkspace<Num>('calc.yieldActual', 60);
+  const bal = useMemo(() => attempt(() => balanceEquation(eq)), [eq]);
+  const product = bal.r?.products.some((p) => p.formula === wanted) ? wanted : (bal.r?.products[0].formula ?? '');
+  const missing = bal.r?.reactants.filter((x) => (masses[x.formula] ?? '') === '') ?? [];
+  const res = attempt(() => {
+    if (!bal.r) throw new Error(bal.err!);
+    const given = bal.r.reactants.filter((x) => (masses[x.formula] ?? '') !== '');
+    if (!given.length) throw new Error('Enter the mass of at least one reactant');
+    return limitingReagent(eq, given.map((x) => ({ formula: x.formula, mass: Number(masses[x.formula]) })), product, num(actual));
+  });
   return (
-    <div className="grid gap-3 xl:grid-cols-2">
-      <Panel title="Molarity" actions={<Tabs value={mode} onChange={setMode} items={[{ id: 'prepare', label: 'Mass needed' }, { id: 'molarity', label: 'Concentration' }]} />}>
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="Solute formula" className="col-span-2">
-            <Input value={formula} onChange={(e) => setFormula(e.target.value)} className="font-mono" />
-          </Field>
-          {mode === 'molarity' ? (
-            <Field label="Mass">
-              <div className="flex gap-1">
-                <NumberInput value={mass} onChange={setMass} />
-                <Select value={massUnit} onChange={(e) => setMassUnit(e.target.value as MassUnit)}>{Object.keys(MASS_UNITS).map((u) => <option key={u}>{u}</option>)}</Select>
-              </div>
-            </Field>
-          ) : (
-            <Field label="Target concentration">
-              <div className="flex gap-1">
-                <NumberInput value={conc} onChange={setConc} />
-                <Select value={concUnit} onChange={(e) => setConcUnit(e.target.value as ConcUnit)}>{Object.keys(CONC_UNITS).map((u) => <option key={u}>{u}</option>)}</Select>
-              </div>
-            </Field>
-          )}
-          <Field label="Volume">
-            <div className="flex gap-1">
-              <NumberInput value={vol} onChange={setVol} />
-              <Select value={volUnit} onChange={(e) => setVolUnit(e.target.value as VolumeUnit)}>{Object.keys(VOLUME_UNITS).map((u) => <option key={u}>{u}</option>)}</Select>
-            </div>
-          </Field>
+    <Sheet side={<Steps steps={res.r?.steps} />}>
+      <Field label="Reaction" hint="does not have to be balanced"><Input value={eq} onChange={(e) => setEq(e.target.value)} className="h-12 text-lg" spellCheck={false} autoCapitalize="off" /></Field>
+      {bal.r && <p className="text-lg"><EquationText r={bal.r} /></p>}
+      {bal.r && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {bal.r.reactants.map((x) => <Field key={x.formula} label={<Formula f={x.formula} />} hint="used"><UnitInput value={masses[x.formula] ?? ''} onChange={(m) => setMasses({ ...masses, [x.formula]: m })} unit="g" /></Field>)}
+          <Field label="Product"><Select value={product} onChange={(e) => setWanted(e.target.value)}>{bal.r.products.map((p) => <option key={p.formula}>{p.formula}</option>)}</Select></Field>
+          <Field label="Obtained" hint="optional"><UnitInput value={actual} onChange={setActual} unit="g" /></Field>
         </div>
-        <ResultBlock calc={mol} main={(r) => ('M' in r.values ? `${fmt(r.values.M)} mol/L` : `${fmt((r.values as { g: number }).g)} g`)} />
-      </Panel>
-
-      <Panel title="Dilution  c₁V₁ = c₂V₂">
-        <div className="mb-2 flex items-center gap-2">
-          <span className="text-[12px] text-muted">Solve for</span>
-          <Tabs<DilutionSolveFor> value={solve} onChange={setSolve} items={(['c1', 'V1', 'c2', 'V2'] as const).map((k) => ({ id: k, label: k }))} />
-        </div>
-        <div className="grid grid-cols-4 gap-2">
-          {(['c1', 'V1', 'c2', 'V2'] as const).map((k) => (
-            <Field key={k} label={k} hint={k.startsWith('c') ? 'any conc. unit' : 'any vol. unit'}>
-              <NumberInput value={solve === k ? '' : d[k]} disabled={solve === k} placeholder={solve === k ? '?' : ''} onChange={(v) => setD({ ...d, [k]: v })} />
-            </Field>
-          ))}
-        </div>
-        <p className="mt-1 text-[11px] text-faint">Units cancel, so keep both concentrations and both volumes in the same unit.</p>
-        <ResultBlock calc={dil} main={(r) => `${solve} = ${fmt(r.values.result)}`} />
-      </Panel>
-
-      <Panel title="Serial dilution series" className="xl:col-span-2">
-        <div className="grid grid-cols-3 gap-2 sm:max-w-lg">
-          <Field label="Stock conc."><NumberInput value={s0} onChange={setS0} /></Field>
-          <Field label="Factor per step"><NumberInput value={sf} onChange={setSf} /></Field>
-          <Field label="Steps"><NumberInput value={sn} onChange={setSn} /></Field>
-        </div>
-        {serial.err && <div className="mt-2"><ErrorNote>{serial.err}</ErrorNote></div>}
-        {serial.r && (
-          <div className="mt-3 flex items-end gap-2 overflow-x-auto pb-1">
-            {serial.r.map((s) => {
-              const h = 12 + 60 * (1 - s.step / Math.max(1, serial.r!.length - 1));
-              return (
-                <div key={s.step} className="flex min-w-[72px] flex-col items-center gap-1">
-                  <svg width="34" height="80" viewBox="0 0 34 80">
-                    <path d="M5 4 V72 Q5 78 11 78 H23 Q29 78 29 72 V4" fill="none" stroke="var(--c-border-strong)" strokeWidth="1.5" />
-                    <rect x="6.5" y={78 - h} width="21" height={h - 1.5} rx="3" fill="var(--c-accent)" opacity={0.15 + 0.85 * (1 - s.step / serial.r!.length)} />
-                  </svg>
-                  <span className="tabular font-mono text-[11px]">{fmt(s.conc, 3)}</span>
-                  <span className="text-[10.5px] text-faint">1:{fmt(s.totalFactor, 3)}</span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-        {serial.r && <p className="mt-2 text-[12px] text-muted">Transfer {Number(sf) > 1 ? fmt(1000 / Number(sf), 4) : '–'} µL into {Number(sf) > 1 ? fmt(1000 - 1000 / Number(sf), 4) : '–'} µL diluent per 1 mL step.</p>}
-      </Panel>
-    </div>
-  );
-}
-
-function ResultBlock<T extends { steps: { label: string; expr: string; value?: string }[]; formula: string }>({ calc, main }: { calc: { r: T | null; err: string | null }; main: (r: T) => string }) {
-  if (calc.err) return <div className="mt-3"><ErrorNote>{calc.err}</ErrorNote></div>;
-  if (!calc.r) return null;
-  return (
-    <div className="mt-3 space-y-2">
-      <div className="flex items-baseline justify-between rounded-md border border-accent/30 bg-accent-soft px-3 py-2">
-        <span className="font-mono text-[12px] text-muted">{calc.r.formula}</span>
-        <span className="tabular font-mono text-[16px] text-accent">{main(calc.r)}</span>
-      </div>
-      <StepList steps={calc.r.steps} />
-    </div>
-  );
-}
-
-function Limiting() {
-  const [eq, setEq] = useState('Fe2O3 + CO -> Fe + CO2');
-  const [masses, setMasses] = useState<Record<string, number | ''>>({ Fe2O3: 100, CO: 50 });
-  const [product, setProduct] = useState('Fe');
-  const [actual, setActual] = useState<number | ''>(60);
-
-  const bal = useCalc(() => balanceEquation(eq), [eq]);
-  const res = useCalc(() => {
-    if (!bal.r) throw new Error(bal.err ?? 'Invalid equation');
-    const reagents = bal.r.reactants.map((r) => ({ formula: r.formula, mass: Number(masses[r.formula] ?? 0) })).filter((x) => x.mass > 0);
-    return limitingReagent(eq, reagents, product, actual === '' ? undefined : actual);
-  }, [bal, masses, product, actual, eq]);
-
-  useEffect(() => {
-    if (bal.r && !bal.r.products.some((p) => p.formula === product)) setProduct(bal.r.products[0].formula);
-  }, [bal, product]);
-
-  return (
-    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_420px]">
-      <Panel title="Limiting reagent and yield">
-        <Field label="Reaction">
-          <Input value={eq} onChange={(e) => setEq(e.target.value)} className="font-mono" />
-        </Field>
-        {bal.r && (
-          <>
-            <div className="mt-2 text-[12px] text-muted">
-              Balanced <span className="font-mono text-fg">{bal.r.equation}</span>
-            </div>
-            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {bal.r.reactants.map((r) => (
-                <Field key={r.formula} label={`m(${r.formula})`} hint="g">
-                  <NumberInput value={masses[r.formula] ?? ''} onChange={(v) => setMasses({ ...masses, [r.formula]: v })} />
-                </Field>
-              ))}
-              <Field label="Product">
-                <Select value={product} onChange={(e) => setProduct(e.target.value)}>
-                  {bal.r.products.map((p) => <option key={p.formula}>{p.formula}</option>)}
-                </Select>
-              </Field>
-              <Field label="Actual yield" hint="g, optional">
-                <NumberInput value={actual} onChange={setActual} />
-              </Field>
-            </div>
-          </>
-        )}
-        {res.err && <div className="mt-3"><ErrorNote>{res.err}</ErrorNote></div>}
-        {res.r && (
-          <div className="mt-4 grid gap-2 sm:grid-cols-3">
-            <MiniStat label="Limiting reagent" value={res.r.limiting} />
-            <MiniStat label="Theoretical yield" value={`${fmt(res.r.theoretical)} g`} />
-            <MiniStat label="Percent yield" value={res.r.percent !== undefined ? `${fmt(res.r.percent, 4)} %` : '–'} tone={res.r.percent !== undefined && res.r.percent > 100 ? 'err' : undefined} />
-          </div>
-        )}
-        {res.r?.percent !== undefined && res.r.percent > 100 && <p className="mt-2 text-[12px] text-err">Above 100 % usually means wet or impure product.</p>}
-      </Panel>
+      )}
+      <ErrorNote>{res.err}</ErrorNote>
       {res.r && (
-        <Panel title="Steps">
-          <StepList steps={res.r.steps} />
-        </Panel>
+        <Result label={res.r.percent !== undefined ? 'Yield' : <>Most <Formula f={product} /> you can get</>} value={res.r.percent !== undefined ? fmt(res.r.percent, 4) : fmt(res.r.theoretical)} unit={res.r.percent !== undefined ? '%' : 'g'}>
+          {res.r.percent !== undefined && <>At most {fmt(res.r.theoretical)} g of <Formula f={product} /> are possible. </>}
+          <Formula f={res.r.limiting} /> runs out first.
+          {res.r.excess.map((x) => <span key={x.formula}> {fmt(x.gLeft, 4)} g of <Formula f={x.formula} /> are left over.</span>)}
+        </Result>
       )}
-    </div>
+      {res.r && missing.length > 0 && <Note>{missing.map((x) => x.formula).join(', ')} has no mass and is treated as unlimited.</Note>}
+      {res.r?.percent !== undefined && res.r.percent > 100 && <Note tone="warn">A yield above 100 % is not possible. The product is usually still wet or impure, or a mass is mistyped.</Note>}
+    </Sheet>
   );
 }
 
 const ACIDS: { name: string; kind: AcidBaseKind; K?: number }[] = [
-  { name: 'HCl (strong acid)', kind: 'strong-acid' },
-  { name: 'NaOH (strong base)', kind: 'strong-base' },
-  { name: 'Acetic acid  Ka 1.75e-5', kind: 'weak-acid', K: 1.75e-5 },
-  { name: 'Formic acid  Ka 1.8e-4', kind: 'weak-acid', K: 1.8e-4 },
-  { name: 'HF  Ka 6.8e-4', kind: 'weak-acid', K: 6.8e-4 },
-  { name: 'HCN  Ka 6.2e-10', kind: 'weak-acid', K: 6.2e-10 },
-  { name: 'Ammonia  Kb 1.8e-5', kind: 'weak-base', K: 1.8e-5 },
-  { name: 'Pyridine  Kb 1.7e-9', kind: 'weak-base', K: 1.7e-9 },
+  { name: 'Hydrochloric acid', kind: 'strong-acid' },
+  { name: 'Sodium hydroxide', kind: 'strong-base' },
+  { name: 'Acetic acid', kind: 'weak-acid', K: 1.75e-5 },
+  { name: 'Formic acid', kind: 'weak-acid', K: 1.8e-4 },
+  { name: 'Hydrofluoric acid', kind: 'weak-acid', K: 6.8e-4 },
+  { name: 'Hydrogen cyanide', kind: 'weak-acid', K: 6.2e-10 },
+  { name: 'Ammonia', kind: 'weak-base', K: 1.8e-5 },
+  { name: 'Pyridine', kind: 'weak-base', K: 1.7e-9 },
 ];
 
-function PHCalc() {
-  const [kind, setKind] = useState<AcidBaseKind>('weak-acid');
-  const [C, setC] = useState<number | ''>(0.1);
-  const [K, setK] = useState<number | ''>(1.75e-5);
-  const calc = useCalc(() => pH(kind, Number(C), K === '' ? undefined : K), [kind, C, K]);
-  const v = calc.r?.values.pH;
+function Acidity() {
+  const [{ kind, C, K }, set] = useWorkspace<{ kind: AcidBaseKind; C: Num; K: Num }>('calc.ph', { kind: 'weak-acid', C: 0.1, K: 1.75e-5 });
+  const weak = kind.startsWith('weak');
+  const { r, err } = attempt(() => pH(kind, Number(C), num(K)));
+  const preset = ACIDS.findIndex((a) => a.kind === kind && (!weak || a.K === K));
+  const v = r?.values;
   return (
-    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_420px]">
-      <Panel title="pH and pOH" actions={<Badge tone="accent">exact, includes Kw</Badge>}>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Field label="Preset" className="col-span-2">
-            <Select
-              onChange={(e) => {
-                const a = ACIDS[Number(e.target.value)];
-                setKind(a.kind);
-                if (a.K) setK(a.K);
-              }}
-              defaultValue={2}
-            >
-              {ACIDS.map((a, i) => <option key={i} value={i}>{a.name}</option>)}
-            </Select>
-          </Field>
-          <Field label="Type">
-            <Select value={kind} onChange={(e) => setKind(e.target.value as AcidBaseKind)}>
-              <option value="strong-acid">Strong acid</option>
-              <option value="strong-base">Strong base</option>
-              <option value="weak-acid">Weak acid</option>
-              <option value="weak-base">Weak base</option>
-            </Select>
-          </Field>
-          <Field label="C (mol/L)"><NumberInput value={C} onChange={setC} /></Field>
-          {kind.startsWith('weak') && <Field label={kind === 'weak-acid' ? 'Ka' : 'Kb'}><NumberInput value={K} onChange={setK} /></Field>}
-        </div>
-        {v !== undefined && (
-          <div className="mt-4">
-            <div className="relative h-6 rounded" style={{ background: 'linear-gradient(90deg,#e11d48,#f97316,#eab308,#84cc16,#22c55e,#14b8a6,#3b82f6,#6366f1,#7c3aed)' }}>
-              <div className="absolute -top-1 h-8 w-[2px] bg-fg" style={{ left: `${(Math.min(14, Math.max(0, v)) / 14) * 100}%` }} />
+    <Sheet side={<Steps steps={r?.steps} />}>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Field label="Substance"><Select value={preset} onChange={(e) => { const a = ACIDS[+e.target.value]; if (a) set({ kind: a.kind, C, K: a.K ?? K }); }}>{preset < 0 && <option value={-1}>Own values</option>}{ACIDS.map((a, i) => <option key={a.name} value={i}>{a.name}</option>)}</Select></Field>
+        <Field label="Type"><Select value={kind} onChange={(e) => set({ C, K, kind: e.target.value as AcidBaseKind })}><option value="strong-acid">Strong acid</option><option value="weak-acid">Weak acid</option><option value="strong-base">Strong base</option><option value="weak-base">Weak base</option></Select></Field>
+        <Field label="Concentration"><UnitInput value={C} onChange={(x) => set({ kind, K, C: x })} unit="mol/L" /></Field>
+        {weak && <Field label={kind === 'weak-acid' ? 'Acid constant Ka' : 'Base constant Kb'}><NumberInput value={K} onChange={(x) => set({ kind, C, K: x })} /></Field>}
+      </div>
+      <ErrorNote>{err}</ErrorNote>
+      {v && (
+        <>
+          <Result label="pH at 25 °C" value={v.pH.toFixed(2)}>pOH {v.pOH.toFixed(2)}. H⁺ {fmt(v.H, 3)} mol/L, OH⁻ {fmt(v.OH, 3)} mol/L.</Result>
+          <div aria-hidden>
+            <div className="relative h-3 rounded-sm" style={{ background: 'linear-gradient(90deg, var(--c-s2), var(--c-border) 50%, var(--c-s1))' }}>
+              <span className="absolute -top-1.5 h-6 w-1 -translate-x-1/2 rounded-sm bg-fg" style={{ left: `${(Math.min(14, Math.max(0, v.pH)) / 14) * 100}%` }} />
             </div>
-            <div className="mt-1 flex justify-between font-mono text-[10.5px] text-faint">{Array.from({ length: 15 }, (_, i) => <span key={i}>{i}</span>)}</div>
-            <div className="mt-3 grid gap-2 sm:grid-cols-4">
-              <MiniStat label="pH" value={fmt(v, 4)} />
-              <MiniStat label="pOH" value={fmt(calc.r!.values.pOH, 4)} />
-              <MiniStat label="[H⁺]" value={`${fmt(calc.r!.values.H)} M`} />
-              <MiniStat label="[OH⁻]" value={`${fmt(calc.r!.values.OH)} M`} />
-            </div>
-            {calc.r!.values.approxPH !== undefined && (
-              <p className="mt-2 text-[12px] text-muted">
-                The textbook shortcut √(K·C) gives pH {fmt(calc.r!.values.approxPH, 4)}, an error of {fmt(Math.abs(calc.r!.values.approxPH - v), 2)} units. It fails when the acid is dilute or strong enough that α exceeds about 5 %.
-              </p>
-            )}
+            <div className="mt-2 flex justify-between text-sm text-muted"><span>0 acidic</span><span>7 neutral</span><span>14 basic</span></div>
           </div>
-        )}
-        {calc.err && <div className="mt-3"><ErrorNote>{calc.err}</ErrorNote></div>}
-      </Panel>
-      {calc.r && <Panel title="Steps"><StepList steps={calc.r.steps} /></Panel>}
-    </div>
+          {v.approxPH !== undefined && Math.abs(v.approxPH - v.pH) >= 0.01 && <Note>The textbook shortcut √(K · c) would give pH {v.approxPH.toFixed(2)}. This result solves the full equation and includes the self-ionisation of water.</Note>}
+        </>
+      )}
+    </Sheet>
   );
 }
 
-function GasCalc() {
-  const [solve, setSolve] = useState<GasSolveFor>('V');
-  const [vals, setVals] = useState<{ P: number | ''; V: number | ''; n: number | ''; T: number | '' }>({ P: 1, V: 22.4, n: 1, T: 25 });
-  const [pu, setPu] = useState<PressureUnit>('atm');
-  const [vu, setVu] = useState<VolumeUnit>('L');
-  const [tu, setTu] = useState<'K' | 'C'>('C');
-  const calc = useCalc(() => idealGas({ P: num(vals.P), V: num(vals.V), n: num(vals.n), T: num(vals.T) }, { P: pu, V: vu, T: tu }, solve), [vals, pu, vu, tu, solve]);
-  const unit = solve === 'P' ? pu : solve === 'V' ? vu : solve === 'n' ? 'mol' : tu === 'C' ? '°C' : 'K';
+function Gas() {
+  const [solve, setSolve] = useWorkspace<GasSolveFor>('calc.gasFor', 'V');
+  const [v, setV] = useWorkspace<Record<GasSolveFor, Num>>('calc.gas', { P: 1, V: 24, n: 1, T: 25 });
+  const [u, setU] = useWorkspace<{ P: PressureUnit; V: VolumeUnit; T: 'K' | 'C' }>('calc.gasUnits', { P: 'bar', V: 'L', T: 'C' });
+  const { r, err } = attempt(() => idealGas({ P: num(v.P), V: num(v.V), n: num(v.n), T: num(v.T) }, u, solve));
+  const NAMES: Record<GasSolveFor, string> = { P: 'Pressure', V: 'Volume', n: 'Amount', T: 'Temperature' };
+  const unit = { P: u.P, V: { L: 'L', mL: 'mL', uL: 'µL', m3: 'm³' }[u.V], n: 'mol', T: u.T === 'C' ? '°C' : 'K' }[solve];
+  const field: Record<GasSolveFor, ReactNode> = {
+    P: <UnitInput value={v.P} onChange={(P) => setV({ ...v, P })} unit={u.P} units={units(PRESSURE_UNITS)} onUnit={(P) => setU({ ...u, P })} />,
+    V: <UnitInput value={v.V} onChange={(V) => setV({ ...v, V })} unit={u.V} units={units(VOLUME_UNITS)} onUnit={(V) => setU({ ...u, V })} />,
+    n: <UnitInput value={v.n} onChange={(n) => setV({ ...v, n })} unit="mol" />,
+    T: <UnitInput value={v.T} onChange={(T) => setV({ ...v, T })} unit={u.T} units={['C', 'K'] as const} onUnit={(T) => setU({ ...u, T })} />,
+  };
   return (
-    <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_420px]">
-      <Panel title="Ideal gas law  PV = nRT" actions={<Badge>R = 8.314462618 J/(mol·K)</Badge>}>
-        <div className="mb-2 flex items-center gap-2">
-          <span className="text-[12px] text-muted">Solve for</span>
-          <Tabs<GasSolveFor> value={solve} onChange={setSolve} items={(['P', 'V', 'n', 'T'] as const).map((k) => ({ id: k, label: k }))} />
-        </div>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Field label="Pressure">
-            <div className="flex gap-1">
-              <NumberInput value={solve === 'P' ? '' : vals.P} disabled={solve === 'P'} placeholder="?" onChange={(v) => setVals({ ...vals, P: v })} />
-              <Select value={pu} onChange={(e) => setPu(e.target.value as PressureUnit)}>{Object.keys(PRESSURE_UNITS).map((u) => <option key={u}>{u}</option>)}</Select>
-            </div>
-          </Field>
-          <Field label="Volume">
-            <div className="flex gap-1">
-              <NumberInput value={solve === 'V' ? '' : vals.V} disabled={solve === 'V'} placeholder="?" onChange={(v) => setVals({ ...vals, V: v })} />
-              <Select value={vu} onChange={(e) => setVu(e.target.value as VolumeUnit)}>{Object.keys(VOLUME_UNITS).map((u) => <option key={u}>{u}</option>)}</Select>
-            </div>
-          </Field>
-          <Field label="Amount (mol)">
-            <NumberInput value={solve === 'n' ? '' : vals.n} disabled={solve === 'n'} placeholder="?" onChange={(v) => setVals({ ...vals, n: v })} />
-          </Field>
-          <Field label="Temperature">
-            <div className="flex gap-1">
-              <NumberInput value={solve === 'T' ? '' : vals.T} disabled={solve === 'T'} placeholder="?" onChange={(v) => setVals({ ...vals, T: v })} />
-              <Select value={tu} onChange={(e) => setTu(e.target.value as 'K' | 'C')}><option value="C">°C</option><option value="K">K</option></Select>
-            </div>
-          </Field>
-        </div>
-        <ResultBlock calc={calc} main={(r) => `${solve} = ${fmt(r.values.result)} ${unit}`} />
-      </Panel>
-      <Panel title="Molar volume reference">
-        <p className="text-[12px] text-muted">An ideal gas occupies 22.414 L/mol at 0 °C and 1 atm, and 24.465 L/mol at 25 °C and 1 atm. Real gases deviate at high pressure and low temperature, where the van der Waals correction becomes relevant.</p>
-        <Button className="mt-3" size="sm" icon={<Calculator size={12} />} onClick={() => { setSolve('V'); setVals({ P: 1, V: '', n: 1, T: 0 }); setPu('atm'); setVu('L'); setTu('C'); }}>Load STP</Button>
-      </Panel>
-    </div>
+    <Sheet side={<Steps steps={r?.steps} />}>
+      <Field label="Looking for"><Select className="w-full sm:w-64" value={solve} onChange={(e) => setSolve(e.target.value as GasSolveFor)}>{units(NAMES).map((k) => <option key={k} value={k}>{NAMES[k]}</option>)}</Select></Field>
+      <div className="grid gap-4 sm:grid-cols-3">{units(NAMES).filter((k) => k !== solve).map((k) => <Field key={k} label={NAMES[k]}>{field[k]}</Field>)}</div>
+      <ErrorNote>{err}</ErrorNote>
+      {r && <Result label={NAMES[solve]} value={fmt(r.values.result)} unit={unit}>Ideal gas, PV = nRT. Real gases deviate at high pressure and low temperature.</Result>}
+    </Sheet>
   );
 }

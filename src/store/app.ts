@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware';
 import type { Descriptors } from '../lib/chem/rdkit';
 import type { PubChemCompound } from '../lib/chem/pubchem';
 
-export type ModuleId = 'molecule' | 'predict' | 'lab' | 'spectra' | 'stoich' | 'periodic' | 'process' | 'report';
+export type ModuleId = 'home' | 'molecule' | 'predict' | 'lab' | 'spectra' | 'stoich' | 'periodic' | 'process' | 'report';
 
 export interface ActiveMolecule {
   name: string;
@@ -13,6 +13,8 @@ export interface ActiveMolecule {
   pubchem?: PubChemCompound;
   descriptors?: Descriptors;
   source: 'pubchem' | 'sketch' | 'smiles' | 'example';
+  /** Where the PubChem lookup stands. Not asked means nothing left the browser. */
+  lookup?: 'pending' | 'found' | 'none' | 'failed' | 'not-asked';
 }
 
 export interface Toast {
@@ -27,7 +29,7 @@ export interface SpectrumContext {
   peaks: { x: number; y: number; area?: number; assignment?: string }[];
 }
 
-export type Intent = { type: 'search'; q: string } | { type: 'element'; z: number } | { type: 'balance'; eq: string } | { type: 'smiles'; smiles: string; name?: string };
+export type Intent = { type: 'search'; q: string } | { type: 'element'; z: number } | { type: 'balance'; eq: string } | { type: 'smiles'; smiles: string; name?: string } | { type: 'tab'; tab: string };
 
 interface AppState {
   intent: Intent | null;
@@ -49,6 +51,7 @@ interface AppState {
   toggleTheme: () => void;
   setPalette: (o: boolean) => void;
   setMolecule: (m: ActiveMolecule | null) => void;
+  renameMolecule: (name: string) => void;
   patchMolecule: (p: Partial<ActiveMolecule>) => void;
   sendToStoich: (formula: string, mw?: number) => void;
   consumeStoichPrefill: () => { formula: string; mw?: number } | null;
@@ -75,8 +78,8 @@ export const useApp = create<AppState>()(
         }
         return null;
       },
-      module: 'molecule',
-      theme: 'dark',
+      module: 'home',
+      theme: 'light',
       paletteOpen: false,
       molecule: null,
       history: [],
@@ -88,6 +91,8 @@ export const useApp = create<AppState>()(
       setModule: (module) => set({ module }),
       toggleTheme: () => set({ theme: get().theme === 'dark' ? 'light' : 'dark' }),
       setPalette: (paletteOpen) => set({ paletteOpen }),
+      renameMolecule: (name) =>
+        set((s) => (s.molecule ? { molecule: { ...s.molecule, name }, history: s.history.map((h) => (h.smiles === s.molecule!.smiles ? { ...h, name } : h)) } : {})),
       setMolecule: (molecule) =>
         set((s) => ({
           molecule,
@@ -113,17 +118,21 @@ export const useApp = create<AppState>()(
       toast: (text, kind = 'info') => {
         const id = ++toastId;
         set((s) => ({ toasts: [...s.toasts, { id, kind, text }] }));
-        setTimeout(() => get().dismiss(id), 3200);
+        setTimeout(() => get().dismiss(id), kind === 'err' ? 8000 : 3500);
       },
       dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
     }),
     {
       name: 'chemlab-app',
+      version: 1,
+      // Version 1 is CHEMLAB X. It opens on the start page in the light theme once,
+      // compound and history are kept.
+      migrate: (old) => ({ ...(old as object), theme: 'light', module: 'home' }) as never,
       partialize: (s) => ({
         module: s.module,
         theme: s.theme,
         history: s.history,
-        molecule: s.molecule ? { ...s.molecule, sdf3d: undefined } : null,
+        molecule: s.molecule ? { ...s.molecule, sdf3d: undefined, lookup: undefined } : null,
       }),
     },
   ),

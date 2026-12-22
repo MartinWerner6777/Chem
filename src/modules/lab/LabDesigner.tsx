@@ -1,32 +1,38 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import { ArrowUpRight, Copy, Download, FolderOpen, Grid3x3, LayoutTemplate, Maximize, Minus, Plus, Redo2, RotateCw, Save, Spline, Trash2, Type, Undo2, ChevronUp, ChevronDown } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { ArrowDownToLine, ArrowUpRight, ArrowUpToLine, Copy, Download, FolderOpen, Maximize, Minus, Plus, Redo2, RotateCw, Spline, Trash2, Type, Undo2, X } from 'lucide-react';
 import { useApp } from '../../store/app';
+import { LAB_SCENE, LAB_SNAPSHOT } from '../../lib/workspace';
 import { APPARATUS_GROUPS, ApparatusShape, SHAPES } from './apparatus';
 import { TEMPLATES, makeApparatus, makeArrow, makeText, makeTube } from './templates';
-import { PAPERS, SNAPSHOT_KEY, uid, type ApparatusItem, type ApparatusType, type LabItem, type Layer, type Paper, type Scene, type TextItem, type TubeItem } from './types';
-import { Button, Field, Input, Select, cx, downloadBlob } from '../../components/ui';
+import { PAPERS, uid, type ApparatusItem, type ApparatusType, type LabItem, type Layer, type Paper, type Scene, type TubeItem } from './types';
+import { Button, Checkbox, Dialog, Field, Input, Menu, Page, Section, Segmented, Slider, cx, downloadBlob } from '../../components/ui';
 
 const isLine = (i: LabItem): i is TubeItem => i.kind === 'tube' || i.kind === 'arrow';
+const nameOf = (i: LabItem) => (i.kind === 'apparatus' ? SHAPES[i.type].name : i.kind === 'text' ? `“${i.text}”` : i.kind === 'tube' ? 'Tubing' : 'Arrow');
 
-const STORAGE_KEY = 'chemlab-lab-scene';
-const LIQUID_SWATCHES = ['#38bdf8', '#60a5fa', '#22d3ee', '#34d399', '#86efac', '#facc15', '#fb923c', '#ef4444', '#f472b6', '#a78bfa', '#e5e7eb', '#78350f'];
+/** Colours of real solutions and solids rather than interface colours */
+const LIQUIDS: [string, string][] = [
+  ['#dbe7f0', 'Colourless'], ['#93c5fd', 'Pale blue'], ['#2f7fd0', 'Copper(II) blue'], ['#5fae8b', 'Nickel green'], ['#f4dc6a', 'Chromate yellow'], ['#e98a2b', 'Dichromate orange'],
+  ['#b4472f', 'Iron(III) red'], ['#f0a3c6', 'Phenolphthalein'], ['#7a3b93', 'Permanganate'], ['#8a5a33', 'Iodine brown'], ['#d6d3d1', 'White solid'], ['#4b4f57', 'Charcoal'],
+];
 
 type View = { x: number; y: number; k: number };
 type Drag =
-  | { mode: 'move'; ids: string[]; start: { x: number; y: number }; orig: Record<string, LabItem> }
-  | { mode: 'pan'; start: { x: number; y: number }; view: View }
-  | { mode: 'end'; id: string; end: 1 | 2 }
-  | { mode: 'rotate'; id: string }
+  | { mode: 'move'; ids: string[]; start: { x: number; y: number }; orig: Record<string, LabItem>; saved?: boolean }
+  | { mode: 'pan'; start: { x: number; y: number }; view: View; saved?: boolean }
+  | { mode: 'end'; id: string; end: 1 | 2; saved?: boolean }
+  | { mode: 'rotate'; id: string; saved?: boolean }
   | null;
+interface History { items: LabItem[]; past: LabItem[][]; future: LabItem[][] }
 
-function loadScene(): LabItem[] {
+function loadScene(): History {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return (JSON.parse(raw) as Scene).items;
+    const raw = localStorage.getItem(LAB_SCENE);
+    if (raw) return { items: (JSON.parse(raw) as Scene).items, past: [], future: [] };
   } catch {
-    /* ignore */
+    /* unreadable, start with the example */
   }
-  return TEMPLATES[0].build();
+  return { items: TEMPLATES[0].build(), past: [], future: [] };
 }
 
 function bbox(it: LabItem) {
@@ -49,75 +55,61 @@ export default function LabDesigner() {
   const toast = useApp((s) => s.toast);
   const consumeLabels = useApp((s) => s.consumeLabels);
   const labelQueue = useApp((s) => s.labLabelQueue);
-  const [items, setItems] = useState<LabItem[]>(loadScene);
-  const [past, setPast] = useState<LabItem[][]>([]);
-  const [future, setFuture] = useState<LabItem[][]>([]);
+  const [{ items, past, future }, setHist] = useState<History>(loadScene);
   const [sel, setSel] = useState<string[]>([]);
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
   const [paperMode, setPaperMode] = useState<'dark' | 'light'>(theme);
   const [grid, setGrid] = useState(true);
   const [transparent, setTransparent] = useState(false);
+  const [adding, setAdding] = useState(false);
   const drag = useRef<Drag>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const sceneRef = useRef<SVGGElement>(null);
+  const moved = useRef(false); // true once the person has chosen their own view
+  const lastEdit = useRef({ key: '', at: 0 });
   const paper = PAPERS[paperMode];
 
   useEffect(() => setPaperMode(theme), [theme]);
 
-  // persist
-  useEffect(() => {
-    const t = setTimeout(() => {
+  const setItems = useCallback((fn: (p: LabItem[]) => LabItem[]) => setHist((h) => ({ ...h, items: fn(h.items) })), []);
+  const commit = useCallback((next: LabItem[] | ((p: LabItem[]) => LabItem[])) => setHist((h) => ({ items: typeof next === 'function' ? next(h.items) : next, past: [...h.past.slice(-80), h.items], future: [] })), []);
+  const checkpoint = () => setHist((h) => ({ ...h, past: [...h.past.slice(-80), h.items], future: [] }));
+  const undo = () => setHist((h) => (h.past.length ? { items: h.past[h.past.length - 1], past: h.past.slice(0, -1), future: [h.items, ...h.future] } : h));
+  const redo = () => setHist((h) => (h.future.length ? { items: h.future[0], past: [...h.past, h.items], future: h.future.slice(1) } : h));
+
+  // The drawing is saved with every change. The picture for the report follows a moment later or on leaving.
+  const saveSnapshot = useRef(() => {});
+  const pending = useRef(false);
+  const first = useRef(items);
+  useLayoutEffect(() => {
+    saveSnapshot.current = () => {
+      if (!pending.current || !sceneRef.current) return;
+      pending.current = false;
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, items } satisfies Scene));
-        // Self contained SVG snapshot for the lab report
-        if (items.length && sceneRef.current) localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ svg: buildSvg().svg, at: Date.now(), count: items.length, dark: paperMode === 'dark' }));
-        else localStorage.removeItem(SNAPSHOT_KEY);
+        if (items.length) localStorage.setItem(LAB_SNAPSHOT, JSON.stringify({ svg: buildSvg().svg, at: Date.now(), count: items.length, dark: paperMode === 'dark' }));
+        else localStorage.removeItem(LAB_SNAPSHOT);
       } catch {
-        /* quota */
+        /* storage full */
       }
-    }, 300);
+    };
+  });
+  useEffect(() => {
+    if (items === first.current) return; // the untouched example is not the person's work
+    pending.current = true;
+    try {
+      localStorage.setItem(LAB_SCENE, JSON.stringify({ version: 1, items } satisfies Scene));
+    } catch {
+      /* storage full */
+    }
+    const t = setTimeout(() => saveSnapshot.current(), 300);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, paperMode]);
+  useLayoutEffect(() => () => saveSnapshot.current(), []);
 
-  const commit = useCallback((next: LabItem[] | ((p: LabItem[]) => LabItem[])) => {
-    setItems((prev) => {
-      const n = typeof next === 'function' ? next(prev) : next;
-      setPast((p) => [...p.slice(-80), prev]);
-      setFuture([]);
-      return n;
-    });
-  }, []);
-
-  const undo = useCallback(() => {
-    setPast((p) => {
-      if (!p.length) return p;
-      const prev = p[p.length - 1];
-      setItems((cur) => {
-        setFuture((f) => [cur, ...f]);
-        return prev;
-      });
-      return p.slice(0, -1);
-    });
-  }, []);
-  const redo = useCallback(() => {
-    setFuture((f) => {
-      if (!f.length) return f;
-      const nxt = f[0];
-      setItems((cur) => {
-        setPast((p) => [...p, cur]);
-        return nxt;
-      });
-      return f.slice(1);
-    });
-  }, []);
-
-  // labels sent from Molecular Studio
+  // labels sent from the Structure page
   useEffect(() => {
     const labels = consumeLabels();
-    if (labels.length) {
-      commit((prev) => [...prev, ...labels.map((l, i) => makeText(80, 60 + i * 22, l, { size: 14 }))]);
-    }
+    if (labels.length) commit((prev) => [...prev, ...labels.map((l, i) => makeText(80, 60 + i * 22, l, { size: 14 }))]);
   }, [labelQueue, consumeLabels, commit]);
 
   const toWorld = (clientX: number, clientY: number) => {
@@ -128,20 +120,25 @@ export default function LabDesigner() {
   const selected = items.filter((i) => sel.includes(i.id));
   const one = selected.length === 1 ? selected[0] : null;
 
-  const update = (id: string, patch: Partial<LabItem>, record = true) => {
+  /** Moving a slider is one step in the history, not fifty. */
+  const update = (id: string, patch: Partial<LabItem>) => {
     const fn = (prev: LabItem[]) => prev.map((i) => (i.id === id ? ({ ...i, ...patch } as LabItem) : i));
-    if (record) commit(fn);
-    else setItems(fn);
+    const key = `${id}:${Object.keys(patch).join()}`;
+    const now = Date.now();
+    if (lastEdit.current.key === key && now - lastEdit.current.at < 800) setItems(fn);
+    else commit(fn);
+    lastEdit.current = { key, at: now };
   };
 
   const add = (it: LabItem) => {
     commit((p) => [...p, it]);
     setSel([it.id]);
+    setAdding(false);
   };
 
   const center = () => {
     const r = svgRef.current?.getBoundingClientRect();
-    return r ? { x: (r.width / 2 - view.x) / view.k, y: (r.height / 2 - view.y) / view.k } : { x: 300, y: 250 };
+    return r ? { x: snap((r.width / 2 - view.x) / view.k), y: snap((r.height / 2 - view.y) / view.k) } : { x: 300, y: 250 };
   };
 
   const remove = () => {
@@ -167,11 +164,8 @@ export default function LabDesigner() {
   const reorder = (dir: 1 | -1) => {
     if (!one) return;
     commit((p) => {
-      const idx = p.findIndex((i) => i.id === one.id);
-      const j = dir === 1 ? p.length - 1 : 0;
-      const arr = p.filter((i) => i.id !== one.id);
-      arr.splice(dir === 1 ? j : 0, 0, p[idx]);
-      return arr;
+      const rest = p.filter((i) => i.id !== one.id);
+      return dir === 1 ? [...rest, one] : [one, ...rest];
     });
   };
 
@@ -179,7 +173,7 @@ export default function LabDesigner() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tgt = e.target as HTMLElement;
-      if (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT') return;
+      if (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.closest('dialog,[role=menu],[role=radiogroup]')) return;
       const mod = e.ctrlKey || e.metaKey;
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); }
       else if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
@@ -206,10 +200,7 @@ export default function LabDesigner() {
     (e.target as Element).setPointerCapture?.(e.pointerId);
     const ids = e.shiftKey ? (sel.includes(it.id) ? sel.filter((s) => s !== it.id) : [...sel, it.id]) : sel.includes(it.id) ? sel : [it.id];
     setSel(ids);
-    const w = toWorld(e.clientX, e.clientY);
-    setPast((p) => [...p.slice(-80), items]);
-    setFuture([]);
-    drag.current = { mode: 'move', ids, start: w, orig: Object.fromEntries(items.filter((i) => ids.includes(i.id)).map((i) => [i.id, i])) };
+    drag.current = { mode: 'move', ids, start: toWorld(e.clientX, e.clientY), orig: Object.fromEntries(items.filter((i) => ids.includes(i.id)).map((i) => [i.id, i])) };
   };
 
   const onBgDown = (e: RPointerEvent) => {
@@ -223,8 +214,18 @@ export default function LabDesigner() {
     const d = drag.current;
     if (!d) return;
     if (d.mode === 'pan') {
+      moved.current = true;
       setView({ ...d.view, x: d.view.x + e.clientX - d.start.x, y: d.view.y + e.clientY - d.start.y });
       return;
+    }
+    if (!d.saved) {
+      // A click alone is not a change
+      if (d.mode === 'move') {
+        const p = toWorld(e.clientX, e.clientY);
+        if (Math.hypot(p.x - d.start.x, p.y - d.start.y) * view.k < 3) return;
+      }
+      d.saved = true;
+      checkpoint();
     }
     const w = toWorld(e.clientX, e.clientY);
     if (d.mode === 'move') {
@@ -254,8 +255,6 @@ export default function LabDesigner() {
   const startHandle = (e: RPointerEvent, d: Drag) => {
     e.stopPropagation();
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    setPast((p) => [...p.slice(-80), items]);
-    setFuture([]);
     drag.current = d;
   };
 
@@ -265,6 +264,7 @@ export default function LabDesigner() {
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      moved.current = true;
       const r = el.getBoundingClientRect();
       const mx = e.clientX - r.left;
       const my = e.clientY - r.top;
@@ -277,21 +277,40 @@ export default function LabDesigner() {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  const zoom = (f: number) => {
+    const r = svgRef.current!.getBoundingClientRect();
+    moved.current = true;
+    setView((v) => {
+      const k = Math.min(4, Math.max(0.25, v.k * f));
+      return { k, x: r.width / 2 - ((r.width / 2 - v.x) * k) / v.k, y: r.height / 2 - ((r.height / 2 - v.y) * k) / v.k };
+    });
+  };
+
+  const fitRef = useRef(() => {});
   const fit = () => {
     const r = svgRef.current?.getBoundingClientRect();
-    if (!r || !items.length) return;
+    if (!r || !items.length || r.width < 80 || r.height < 80) return;
     const b = sceneBounds(items);
-    const k = Math.min(2.5, Math.min((r.width - 80) / (b.x1 - b.x0), (r.height - 80) / (b.y1 - b.y0)));
+    const pad = Math.min(80, r.width * 0.12);
+    const k = Math.max(0.25, Math.min(2.2, (r.width - pad) / (b.x1 - b.x0), (r.height - pad) / (b.y1 - b.y0)));
     setView({ k, x: r.width / 2 - ((b.x0 + b.x1) / 2) * k, y: r.height / 2 - ((b.y0 + b.y1) / 2) * k });
   };
   useEffect(() => {
-    const t = setTimeout(fit, 50);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    fitRef.current = fit;
+  });
+  const refit = () => {
+    moved.current = false;
+    setTimeout(() => fitRef.current(), 30);
+  };
+  // Keep everything in view while the window changes, until the person moves the canvas
+  useEffect(() => {
+    const ro = new ResizeObserver(() => !moved.current && !drag.current && fitRef.current());
+    ro.observe(svgRef.current!);
+    return () => ro.disconnect();
   }, []);
 
   // ---------- export ----------
-  const buildSvg = () => {
+  const buildSvg = (transparent = false) => {
     const b = sceneBounds(items, 24);
     const clone = sceneRef.current!.cloneNode(true) as SVGGElement;
     clone.removeAttribute('transform');
@@ -300,14 +319,14 @@ export default function LabDesigner() {
     const h = b.y1 - b.y0;
     const bg = transparent ? '' : `<rect x="${b.x0}" y="${b.y0}" width="${w}" height="${h}" fill="${paper.bg}"/>`;
     return {
-      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${b.x0} ${b.y0} ${w} ${h}" width="${w}" height="${h}" font-family="Inter, Arial, sans-serif">${defsMarkup(paper)}${bg}${clone.innerHTML}</svg>`,
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${b.x0} ${b.y0} ${w} ${h}" width="${w}" height="${h}" font-family="IBM Plex Sans, Arial, sans-serif">${defsMarkup(paper)}${bg}${clone.innerHTML}</svg>`,
       w,
       h,
     };
   };
-  const exportSvg = () => downloadBlob(buildSvg().svg, 'lab-setup.svg', 'image/svg+xml');
+  const exportSvg = () => downloadBlob(buildSvg(transparent).svg, 'lab-setup.svg', 'image/svg+xml');
   const exportPng = async () => {
-    const { svg, w, h } = buildSvg();
+    const { svg, w, h } = buildSvg(transparent);
     const img = new Image();
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     await img.decode();
@@ -322,117 +341,133 @@ export default function LabDesigner() {
   const importJson = async (f: File) => {
     try {
       const data = JSON.parse(await f.text()) as Scene;
-      if (!Array.isArray(data.items)) throw new Error('Not a ChemLab scene');
+      if (!Array.isArray(data.items)) throw new Error('This is not a CHEMLAB X setup');
       commit(data.items);
       setSel([]);
-      setTimeout(fit, 30);
+      refit();
       toast('Setup loaded', 'ok');
     } catch (e) {
-      toast(`Import failed. ${(e as Error).message}`, 'err');
+      toast(`The file could not be opened. ${(e as Error).message}`, 'err');
     }
   };
 
+  const palette = (
+    <Palette
+      paper={paper}
+      onApparatus={(t) => { const c = center(); add(makeApparatus(t, c.x, c.y)); }}
+      onTube={() => { const c = center(); add(makeTube(c.x - 60, c.y, c.x + 60, c.y, { bend: -30 })); }}
+      onArrow={() => { const c = center(); add(makeArrow(c.x - 50, c.y + 30, c.x + 30, c.y - 20)); }}
+      onText={() => { const c = center(); add(makeText(c.x, c.y, 'Label')); }}
+    />
+  );
+
   return (
-    <div className="grid h-full min-h-0 grid-cols-[200px_minmax(0,1fr)_260px] gap-0">
-      {/* Palette */}
-      <aside className="flex min-h-0 flex-col overflow-y-auto border-r border-line bg-panel">
-        <div className="border-b border-line p-2">
-          <div className="mb-1 flex items-center gap-1 text-[10.5px] font-semibold tracking-wider text-faint uppercase"><LayoutTemplate size={11} /> Templates</div>
-          {TEMPLATES.map((t) => (
-            <button key={t.id} onClick={() => { commit(t.build()); setSel([]); setTimeout(fit, 30); }} className="block w-full rounded px-2 py-1 text-left text-[12px] text-muted hover:bg-hover hover:text-fg">
-              {t.name}
-            </button>
-          ))}
+    <Page
+      title="Apparatus"
+      meta={<span className="max-sm:hidden">Draw your setup. It is saved as you go and appears in the report.</span>}
+      actions={
+        <>
+          <Menu label="Templates" align="left" items={TEMPLATES.map((t) => ({ label: t.name, onSelect: () => { commit(t.build()); setSel([]); refit(); if (items.length) toast(`${t.name} loaded. Undo brings your drawing back`, 'ok'); } }))} />
+          <label title="Open a saved setup file" className="control inline-flex h-9 items-center gap-2 rounded-md border border-control px-3.5 font-medium focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent hover:bg-hover max-sm:hidden">
+            <FolderOpen size={16} /> Open
+            <input type="file" accept=".json" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) importJson(f); e.target.value = ''; }} />
+          </label>
+          <Menu label="Export" icon={<Download size={16} />} items={[
+            { label: 'Picture', hint: 'PNG', onSelect: exportPng, disabled: !items.length },
+            { label: 'Vector graphic', hint: 'SVG', onSelect: exportSvg, disabled: !items.length },
+            { label: 'Setup file to reopen', hint: 'JSON', onSelect: exportJson, disabled: !items.length },
+          ]} />
+        </>
+      }
+    >
+      <div className="flex h-full min-h-0 flex-col lg:grid lg:grid-cols-[212px_minmax(0,1fr)_276px]">
+        <aside className="hidden min-h-0 overflow-y-auto border-r border-line p-4 lg:block" aria-label="Add to the drawing">{palette}</aside>
+
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-line px-2 py-1.5 [scrollbar-width:none]">
+            <Button size="sm" variant="primary" className="mr-2 lg:hidden" icon={<Plus size={16} />} onClick={() => setAdding(true)}>Add</Button>
+            <Button size="icon" variant="ghost" title="Undo (Ctrl+Z)" onClick={undo} disabled={!past.length} icon={<Undo2 size={17} />} />
+            <Button size="icon" variant="ghost" title="Redo (Ctrl+Y)" onClick={redo} disabled={!future.length} icon={<Redo2 size={17} />} />
+            {sel.length > 0 && (
+              <>
+                <span className="mx-1.5 h-5 w-px shrink-0 bg-line" />
+                <Button size="icon" variant="ghost" title="Duplicate (Ctrl+D)" onClick={duplicate} icon={<Copy size={17} />} />
+                {one && <Button size="icon" variant="ghost" title="Bring to front" onClick={() => reorder(1)} icon={<ArrowUpToLine size={17} />} />}
+                {one && <Button size="icon" variant="ghost" title="Send to back" onClick={() => reorder(-1)} icon={<ArrowDownToLine size={17} />} />}
+                <Button size="icon" variant="ghost" title="Remove (Delete)" onClick={remove} icon={<Trash2 size={17} />} />
+              </>
+            )}
+            <span className="ml-auto" />
+            <Button size="icon" variant="ghost" title="Zoom out" onClick={() => zoom(1 / 1.25)} icon={<Minus size={17} />} />
+            <span className="w-11 shrink-0 text-center text-sm text-muted">{Math.round(view.k * 100)} %</span>
+            <Button size="icon" variant="ghost" title="Zoom in" onClick={() => zoom(1.25)} icon={<Plus size={17} />} />
+            <Button size="icon" variant="ghost" title="Show the whole setup" onClick={refit} icon={<Maximize size={17} />} />
+          </div>
+          <div className="relative min-h-0 flex-1">
+            <svg
+              ref={svgRef}
+              className="absolute inset-0 h-full w-full touch-none select-none"
+              style={{ background: paper.bg }}
+              onPointerDown={onBgDown}
+              onPointerMove={onMove}
+              onPointerUp={onUp}
+              onPointerCancel={onUp}
+              role="application"
+              aria-label={`Drawing with ${items.length} items. Use the list beside it to select one, then the arrow keys to move it.`}
+            >
+              <defs dangerouslySetInnerHTML={{ __html: defsInner(paper) }} />
+              {grid && (
+                <>
+                  <defs>
+                    <pattern id="lab-grid" width={20 * view.k} height={20 * view.k} patternUnits="userSpaceOnUse" x={view.x} y={view.y}>
+                      <circle cx={1} cy={1} r={0.9} fill={paper.grid} />
+                    </pattern>
+                  </defs>
+                  <rect width="100%" height="100%" fill="url(#lab-grid)" pointerEvents="none" />
+                </>
+              )}
+              <g ref={sceneRef} transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+                {items.map((it) => (
+                  <ItemView key={it.id} it={it} paper={paper} selected={sel.includes(it.id)} onDown={(e) => onItemDown(e, it)} onEnd={(e, end) => startHandle(e, { mode: 'end', id: it.id, end })} onRotate={(e) => startHandle(e, { mode: 'rotate', id: it.id })} k={view.k} />
+                ))}
+              </g>
+            </svg>
+            {!items.length && <p className="pointer-events-none absolute inset-0 grid place-items-center p-6 text-center text-lg text-muted">Add glassware or start from a template</p>}
+          </div>
         </div>
-        {APPARATUS_GROUPS.map((g) => (
-          <div key={g} className="border-b border-line p-2">
-            <div className="mb-1 text-[10.5px] font-semibold tracking-wider text-faint uppercase">{g}</div>
-            <div className="grid grid-cols-3 gap-1">
-              {(Object.keys(SHAPES) as ApparatusType[]).filter((t) => SHAPES[t].group === g).map((t) => (
-                <PaletteTile key={t} type={t} paper={paper} onAdd={() => { const c = center(); add(makeApparatus(t, snap(c.x), snap(c.y))); }} />
-              ))}
+
+        <aside className={cx('min-h-0 shrink-0 overflow-y-auto border-line p-4 max-lg:max-h-[45%] max-lg:border-t lg:border-l', !one && 'max-lg:hidden')} aria-label="Selected item">
+          {one ? (
+            <Inspector key={one.id} item={one} set={(p) => update(one.id, p)} onClose={() => setSel([])} />
+          ) : (
+            <div className="space-y-7">
+              {sel.length > 1 ? (
+                <Section title={`${sel.length} items selected`}><p className="text-muted">Drag one of them to move all together.</p></Section>
+              ) : (
+                <Section title="On the canvas">
+                  {items.length ? (
+                    <ul className="-mx-2">
+                      {items.map((i) => (
+                        <li key={i.id}><button type="button" onClick={() => setSel([i.id])} className="block min-h-7 w-full truncate rounded-md px-2 text-left hover:bg-hover">{nameOf(i)}{'label' in i && i.label && <span className="text-muted"> {i.label}</span>}</button></li>
+                      ))}
+                    </ul>
+                  ) : <p className="text-muted">Nothing yet.</p>}
+                </Section>
+              )}
+              <Section title="Canvas">
+                <Segmented<'light' | 'dark'> label="Paper" className="mb-2 flex w-full" value={paperMode} onChange={setPaperMode} items={[{ id: 'light', label: 'Light paper' }, { id: 'dark', label: 'Dark paper' }]} />
+                <div className="flex flex-col">
+                  <Checkbox checked={grid} onChange={setGrid}>Snap to grid</Checkbox>
+                  <Checkbox checked={transparent} onChange={setTransparent}>Export without background</Checkbox>
+                </div>
+              </Section>
+              <p className="text-sm text-muted">Scroll to zoom and drag empty space to pan. Shift and click selects several items. Arrow keys nudge, with Shift in larger steps.</p>
             </div>
-          </div>
-        ))}
-        <div className="p-2">
-          <div className="mb-1 text-[10.5px] font-semibold tracking-wider text-faint uppercase">Annotate</div>
-          <div className="grid grid-cols-3 gap-1">
-            <ToolTile label="Tubing" icon={<Spline size={16} />} onClick={() => { const c = center(); add(makeTube(c.x - 60, c.y, c.x + 60, c.y, { bend: -30 })); }} />
-            <ToolTile label="Arrow" icon={<ArrowUpRight size={16} />} onClick={() => { const c = center(); add(makeArrow(c.x - 50, c.y + 30, c.x + 30, c.y - 20)); }} />
-            <ToolTile label="Text" icon={<Type size={16} />} onClick={() => { const c = center(); add(makeText(c.x, c.y, 'Label')); }} />
-          </div>
-        </div>
-      </aside>
-
-      {/* Canvas */}
-      <div className="relative flex min-h-0 min-w-0 flex-col">
-        <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line bg-panel px-2">
-          <Button size="icon" variant="ghost" title="Undo (Ctrl+Z)" onClick={undo} disabled={!past.length} icon={<Undo2 size={14} />} />
-          <Button size="icon" variant="ghost" title="Redo (Ctrl+Y)" onClick={redo} disabled={!future.length} icon={<Redo2 size={14} />} />
-          <div className="mx-1 h-4 w-px bg-line" />
-          <Button size="icon" variant="ghost" title="Duplicate (Ctrl+D)" onClick={duplicate} disabled={!sel.length} icon={<Copy size={14} />} />
-          <Button size="icon" variant="ghost" title="Delete" onClick={remove} disabled={!sel.length} icon={<Trash2 size={14} />} />
-          <Button size="icon" variant="ghost" title="Bring to front" onClick={() => reorder(1)} disabled={!one} icon={<ChevronUp size={14} />} />
-          <Button size="icon" variant="ghost" title="Send to back" onClick={() => reorder(-1)} disabled={!one} icon={<ChevronDown size={14} />} />
-          <div className="mx-1 h-4 w-px bg-line" />
-          <Button size="icon" variant={grid ? 'primary' : 'ghost'} title="Snap to 5 px grid" onClick={() => setGrid(!grid)} icon={<Grid3x3 size={14} />} />
-          <Button size="icon" variant="ghost" title="Zoom out" onClick={() => setView((v) => ({ ...v, k: Math.max(0.25, v.k / 1.2) }))} icon={<Minus size={14} />} />
-          <span className="tabular w-10 text-center font-mono text-[11px] text-muted">{Math.round(view.k * 100)}%</span>
-          <Button size="icon" variant="ghost" title="Zoom in" onClick={() => setView((v) => ({ ...v, k: Math.min(4, v.k * 1.2) }))} icon={<Plus size={14} />} />
-          <Button size="icon" variant="ghost" title="Fit to content" onClick={fit} icon={<Maximize size={14} />} />
-          <div className="ml-auto flex items-center gap-1">
-            <Select value={paperMode} onChange={(e) => setPaperMode(e.target.value as 'dark' | 'light')} aria-label="Paper">
-              <option value="light">Light paper</option>
-              <option value="dark">Dark paper</option>
-            </Select>
-            <label className="flex items-center gap-1 px-1 text-[11.5px] text-muted"><input type="checkbox" checked={transparent} onChange={(e) => setTransparent(e.target.checked)} />Transparent</label>
-            <Button size="sm" icon={<Download size={12} />} onClick={exportPng}>PNG</Button>
-            <Button size="sm" icon={<Download size={12} />} onClick={exportSvg}>SVG</Button>
-            <Button size="sm" icon={<Save size={12} />} onClick={exportJson} title="Save setup as JSON">JSON</Button>
-            <label title="Open JSON setup" className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-line bg-panel-2 px-2 text-[11.5px] font-medium hover:bg-hover">
-              <FolderOpen size={12} />
-              <input type="file" accept=".json" className="hidden" onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} />
-            </label>
-          </div>
-        </div>
-        <svg
-          ref={svgRef}
-          className="min-h-0 flex-1 touch-none select-none"
-          style={{ background: paper.bg, cursor: drag.current?.mode === 'pan' ? 'grabbing' : 'default' }}
-          onPointerDown={onBgDown}
-          onPointerMove={onMove}
-          onPointerUp={onUp}
-          onPointerLeave={onUp}
-          role="application"
-          aria-label="Lab setup canvas"
-        >
-          <defs dangerouslySetInnerHTML={{ __html: defsInner(paper) }} />
-          {grid && (
-            <>
-              <defs>
-                <pattern id="lab-grid" width={20 * view.k} height={20 * view.k} patternUnits="userSpaceOnUse" x={view.x} y={view.y}>
-                  <circle cx={1} cy={1} r={0.9} fill={paper.grid} />
-                </pattern>
-              </defs>
-              <rect width="100%" height="100%" fill="url(#lab-grid)" pointerEvents="none" />
-            </>
           )}
-          <g ref={sceneRef} transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-            {items.map((it) => (
-              <ItemView key={it.id} it={it} paper={paper} selected={sel.includes(it.id)} onDown={(e) => onItemDown(e, it)} onEnd={(e, end) => startHandle(e, { mode: 'end', id: it.id, end })} onRotate={(e) => startHandle(e, { mode: 'rotate', id: it.id })} k={view.k} />
-            ))}
-          </g>
-        </svg>
-        <div className="pointer-events-none absolute bottom-2 left-2 rounded border border-line bg-panel/90 px-2 py-0.5 text-[11px] text-faint">
-          Drag to move · wheel to zoom · drag empty space to pan · Shift click to multi-select · Del to remove
-        </div>
+        </aside>
       </div>
-
-      {/* Inspector */}
-      <aside className="min-h-0 overflow-y-auto border-l border-line bg-panel">
-        <Inspector item={one} count={selected.length} update={update} paper={paper} total={items.length} />
-      </aside>
-    </div>
+      {adding && <Dialog title="Add to the drawing" onClose={() => setAdding(false)} className="max-h-[80dvh]">{palette}</Dialog>}
+    </Page>
   );
 }
 
@@ -462,7 +497,7 @@ function tubePath(t: TubeItem) {
 }
 
 function ItemView({ it, paper, selected, onDown, onEnd, onRotate, k }: { it: LabItem; paper: Paper; selected: boolean; onDown: (e: RPointerEvent) => void; onEnd: (e: RPointerEvent, end: 1 | 2) => void; onRotate: (e: RPointerEvent) => void; k: number }) {
-  const hs = 5 / k;
+  const hs = 6 / k;
   if (isLine(it)) {
     const d = tubePath(it);
     return (
@@ -478,9 +513,9 @@ function ItemView({ it, paper, selected, onDown, onEnd, onRotate, k }: { it: Lab
         )}
         {selected && (
           <g className="ui-only">
-            <path d={d} stroke="#22d3ee" strokeWidth={1 / k} fill="none" strokeDasharray={`${4 / k} ${3 / k}`} />
-            <circle cx={it.x1} cy={it.y1} r={hs} fill="#22d3ee" style={{ cursor: 'crosshair' }} onPointerDown={(e) => onEnd(e, 1)} />
-            <circle cx={it.x2} cy={it.y2} r={hs} fill="#22d3ee" style={{ cursor: 'crosshair' }} onPointerDown={(e) => onEnd(e, 2)} />
+            <path d={d} stroke={paper.select} strokeWidth={1 / k} fill="none" strokeDasharray={`${4 / k} ${3 / k}`} />
+            <circle cx={it.x1} cy={it.y1} r={hs} fill={paper.select} style={{ cursor: 'crosshair' }} onPointerDown={(e) => onEnd(e, 1)} />
+            <circle cx={it.x2} cy={it.y2} r={hs} fill={paper.select} style={{ cursor: 'crosshair' }} onPointerDown={(e) => onEnd(e, 2)} />
           </g>
         )}
       </g>
@@ -489,8 +524,8 @@ function ItemView({ it, paper, selected, onDown, onEnd, onRotate, k }: { it: Lab
   if (it.kind === 'text') {
     return (
       <g transform={`translate(${it.x} ${it.y}) rotate(${it.rotation})`} onPointerDown={onDown} style={{ cursor: 'move' }}>
-        <text fontSize={it.size} fill={it.color || paper.text} fontFamily="Inter, Arial, sans-serif">{it.text}</text>
-        {selected && <rect className="ui-only" x={-3} y={-it.size} width={it.text.length * it.size * 0.58 + 6} height={it.size * 1.35} fill="none" stroke="#22d3ee" strokeWidth={1 / k} strokeDasharray={`${4 / k} ${3 / k}`} />}
+        <text fontSize={it.size} fill={it.color || paper.text} fontFamily="IBM Plex Sans, Arial, sans-serif">{it.text}</text>
+        {selected && <rect className="ui-only" x={-3} y={-it.size} width={it.text.length * it.size * 0.58 + 6} height={it.size * 1.35} fill="none" stroke={paper.select} strokeWidth={1 / k} strokeDasharray={`${4 / k} ${3 / k}`} />}
       </g>
     );
   }
@@ -501,129 +536,107 @@ function ItemView({ it, paper, selected, onDown, onEnd, onRotate, k }: { it: Lab
       <ApparatusShape it={it} paper={paper} />
       {selected && (
         <g className="ui-only">
-          <rect x={-4} y={-4} width={s.w + 8} height={s.h + 8} fill="none" stroke="#22d3ee" strokeWidth={1 / (k * it.scale)} strokeDasharray={`${4 / k} ${3 / k}`} />
-          <line x1={s.w / 2} x2={s.w / 2} y1={-4} y2={-22 / (k * it.scale)} stroke="#22d3ee" strokeWidth={1 / (k * it.scale)} />
-          <circle cx={s.w / 2} cy={-22 / (k * it.scale)} r={hs / it.scale} fill="#22d3ee" style={{ cursor: 'grab' }} onPointerDown={onRotate} />
+          <rect x={-4} y={-4} width={s.w + 8} height={s.h + 8} fill="none" stroke={paper.select} strokeWidth={1 / (k * it.scale)} strokeDasharray={`${4 / k} ${3 / k}`} />
+          <line x1={s.w / 2} x2={s.w / 2} y1={-4} y2={-22 / (k * it.scale)} stroke={paper.select} strokeWidth={1 / (k * it.scale)} />
+          <circle cx={s.w / 2} cy={-22 / (k * it.scale)} r={hs / it.scale} fill={paper.select} style={{ cursor: 'grab' }} onPointerDown={onRotate} />
         </g>
       )}
     </g>
   );
 }
 
-function PaletteTile({ type, paper, onAdd }: { type: ApparatusType; paper: Paper; onAdd: () => void }) {
-  const s = SHAPES[type];
-  const preview: ApparatusItem = useMemo(() => ({ kind: 'apparatus', id: 'pv-' + type, type, x: 0, y: 0, rotation: 0, scale: 1, flip: false, fill: s.defaultFill, color: s.defaultColor, layers: null, label: '' }), [type, s]);
-  const pad = 4;
+function Palette({ paper, onApparatus, onTube, onArrow, onText }: { paper: Paper; onApparatus: (t: ApparatusType) => void; onTube: () => void; onArrow: () => void; onText: () => void }) {
   return (
-    <button onClick={onAdd} title={`Add ${s.name}`} className="flex aspect-square flex-col items-center justify-center rounded-md border border-line bg-bg p-1 hover:border-accent/50">
-      <svg viewBox={`${-pad} ${-pad} ${s.w + pad * 2} ${s.h + pad * 2}`} className="h-9 w-9">
-        <ApparatusShape it={preview} paper={paper} />
-      </svg>
-      <span className="mt-0.5 w-full truncate text-center text-[9.5px] text-muted">{s.name.split(' ')[0]}</span>
-    </button>
-  );
-}
-
-function ToolTile({ label, icon, onClick }: { label: string; icon: React.ReactNode; onClick: () => void }) {
-  return (
-    <button onClick={onClick} className="flex aspect-square flex-col items-center justify-center gap-1 rounded-md border border-line bg-bg text-muted hover:border-accent/50 hover:text-fg">
-      {icon}
-      <span className="text-[9.5px]">{label}</span>
-    </button>
-  );
-}
-
-function Inspector({ item, count, update, total }: { item: LabItem | null; count: number; update: (id: string, p: Partial<LabItem>, record?: boolean) => void; paper: Paper; total: number }) {
-  if (!item)
-    return (
-      <div className="p-3 text-[12px] text-muted">
-        <div className="mb-2 text-[10.5px] font-semibold tracking-wider text-faint uppercase">Inspector</div>
-        {count > 1 ? `${count} items selected. Drag to move them together.` : `Select an item to edit fill, colour, phases, rotation and labels. ${total} items on the canvas.`}
-        <div className="mt-4 space-y-1 text-[11.5px] text-faint">
-          <div>Ctrl+Z, Ctrl+Y undo and redo</div>
-          <div>Ctrl+D duplicate</div>
-          <div>Arrows nudge, Shift for 10 px</div>
-          <div>Shift while rotating disables 15° snap</div>
-        </div>
-      </div>
-    );
-  const set = (p: Partial<LabItem>) => update(item.id, p);
-  return (
-    <div className="space-y-3 p-3">
-      <div className="text-[10.5px] font-semibold tracking-wider text-faint uppercase">
-        {item.kind === 'apparatus' ? SHAPES[item.type].name : item.kind === 'text' ? 'Text label' : item.kind === 'tube' ? 'Tubing' : 'Arrow'}
-      </div>
-      {item.kind === 'apparatus' && <ApparatusInspector it={item} set={set} />}
-      {item.kind === 'text' && (
-        <>
-          <Field label="Text"><Input value={item.text} onChange={(e) => set({ text: e.target.value })} /></Field>
-          <Field label="Size" hint={`${item.size}px`}><input type="range" min={8} max={40} value={item.size} onChange={(e) => set({ size: +e.target.value })} className="w-full accent-[var(--c-accent)]" /></Field>
-          <Field label="Rotation" hint={`${item.rotation}°`}><input type="range" min={-180} max={180} value={item.rotation} onChange={(e) => set({ rotation: +e.target.value })} className="w-full accent-[var(--c-accent)]" /></Field>
-          <ColorField value={item.color || '#000000'} onChange={(c) => set({ color: c })} label="Colour" allowAuto onAuto={() => set({ color: '' })} />
-          <FormulaHint />
-        </>
-      )}
-      {isLine(item) && (
-        <>
-          <Field label="Curvature" hint={String(item.bend)}><input type="range" min={-120} max={120} value={item.bend} onChange={(e) => set({ bend: +e.target.value })} className="w-full accent-[var(--c-accent)]" /></Field>
-          <ColorField value={item.color || '#000000'} onChange={(c) => set({ color: c })} label={item.kind === 'tube' ? 'Tubing colour' : 'Arrow colour'} allowAuto={item.kind === 'arrow'} onAuto={() => set({ color: '' })} />
-          <p className="text-[11.5px] text-faint">Drag the cyan end points to connect apparatus.</p>
-        </>
-      )}
+    <div className="space-y-5">
+      <PaletteGroup title="Labels and tubing">
+        <Tile label="Text" onClick={onText}><Type size={22} /></Tile>
+        <Tile label="Arrow" onClick={onArrow}><ArrowUpRight size={24} /></Tile>
+        <Tile label="Tubing" onClick={onTube}><Spline size={22} /></Tile>
+      </PaletteGroup>
+      {APPARATUS_GROUPS.map((g) => (
+        <PaletteGroup key={g} title={g}>
+          {(Object.keys(SHAPES) as ApparatusType[]).filter((t) => SHAPES[t].group === g).map((t) => <Tile key={t} label={SHAPES[t].name} onClick={() => onApparatus(t)}><Preview type={t} paper={paper} /></Tile>)}
+        </PaletteGroup>
+      ))}
     </div>
   );
 }
+const PaletteGroup = ({ title, children }: { title: string; children: ReactNode }) => (
+  <div><h2 className="mb-1.5 font-semibold">{title}</h2><div className="grid grid-cols-3 gap-x-1 gap-y-2 lg:grid-cols-2">{children}</div></div>
+);
+const Tile = ({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) => (
+  <button type="button" onClick={onClick} aria-label={`Add ${label}`} className="flex min-w-0 flex-col items-center gap-1 rounded-md px-1 pt-2 pb-1.5 hover:bg-hover">
+    <span className="grid h-12 place-items-center">{children}</span>
+    <span className="text-center text-xs leading-tight text-balance">{label}</span>
+  </button>
+);
 
-function FormulaHint() {
-  return <p className="text-[11px] text-faint">Tip. Use Unicode subscripts like H₂SO₄ for formulas in labels.</p>;
+function Preview({ type, paper }: { type: ApparatusType; paper: Paper }) {
+  const s = SHAPES[type];
+  const preview: ApparatusItem = useMemo(() => ({ kind: 'apparatus', id: 'pv-' + type, type, x: 0, y: 0, rotation: 0, scale: 1, flip: false, fill: s.defaultFill, color: s.defaultColor, layers: null, label: '' }), [type, s]);
+  return (
+    <svg viewBox={`-4 -4 ${s.w + 8} ${s.h + 8}`} className="h-12 w-14" aria-hidden>
+      <ApparatusShape it={preview} paper={paper} />
+    </svg>
+  );
+}
+
+function Inspector({ item, set, onClose }: { item: LabItem; set: (p: Partial<LabItem>) => void; onClose: () => void }) {
+  return (
+    <Section title={nameOf(item)} actions={<Button size="icon" variant="ghost" title="Deselect (Esc)" onClick={onClose} icon={<X size={17} />} />}>
+      <div className="space-y-4">
+        {item.kind === 'apparatus' && <ApparatusInspector it={item} set={set} />}
+        {item.kind === 'text' && (
+          <>
+            <Field label="Text"><Input value={item.text} onChange={(e) => set({ text: e.target.value })} /></Field>
+            <Slider label="Size" min={8} max={40} value={item.size} onChange={(size) => set({ size })} unit="px" />
+            <Slider label="Rotation" min={-180} max={180} value={item.rotation} onChange={(rotation) => set({ rotation })} unit="°" />
+            <ColorField label="Colour" value={item.color} onChange={(color) => set({ color })} auto />
+          </>
+        )}
+        {isLine(item) && (
+          <>
+            <p className="text-muted">Drag the round handles at both ends to connect it.</p>
+            <Slider label="Curve" min={-120} max={120} value={item.bend} onChange={(bend) => set({ bend })} />
+            <ColorField label="Colour" value={item.color} onChange={(color) => set({ color })} auto={item.kind === 'arrow'} />
+          </>
+        )}
+      </div>
+    </Section>
+  );
 }
 
 function ApparatusInspector({ it, set }: { it: ApparatusItem; set: (p: Partial<ApparatusItem>) => void }) {
   const s = SHAPES[it.type];
-  const hasLiquid = !!s.interior || it.type === 'hotplate';
   const layers = it.layers ?? [];
   return (
     <>
-      {hasLiquid && !it.layers && (
+      <Field label="Contents" hint="named in the drawing list"><Input value={it.label} onChange={(e) => set({ label: e.target.value })} placeholder="0.1 M HCl" /></Field>
+      {(s.interior || it.type === 'hotplate') && !it.layers && (
         <>
-          <Field label={s.fillLabel ?? 'Liquid level'} hint={`${it.fill}%`}>
-            <input type="range" min={0} max={100} value={it.fill} onChange={(e) => set({ fill: +e.target.value })} className="w-full accent-[var(--c-accent)]" />
-          </Field>
-          {it.type !== 'hotplate' && <ColorField label="Liquid colour" value={it.color} onChange={(c) => set({ color: c })} />}
+          <Slider label={s.fillLabel ?? 'Fill level'} min={0} max={100} value={it.fill} onChange={(fill) => set({ fill })} unit="%" />
+          {it.type !== 'hotplate' && <ColorField label="Colour of the contents" value={it.color} onChange={(color) => set({ color })} />}
         </>
       )}
       {s.interior && (
-        <div>
-          <div className="mb-1 flex items-center justify-between text-[11px] font-medium tracking-wide text-muted uppercase">
-            Phases
-            <Button size="sm" variant="ghost" onClick={() => set({ layers: [...(layers.length ? layers : [{ color: it.color, amount: it.fill }]), { color: '#fcd34d', amount: 20 }] })}><Plus size={11} /> Layer</Button>
-          </div>
-          {layers.length === 0 && <p className="text-[11.5px] text-faint">Single phase. Add a layer for immiscible liquids, precipitate or column bands.</p>}
-          {[...layers].map((l, idx) => ({ l, idx })).reverse().map(({ l, idx }) => (
-            <div key={idx} className="mb-1 flex items-center gap-1.5">
-              <input type="color" value={l.color} onChange={(e) => set({ layers: layers.map((x, j) => (j === idx ? { ...x, color: e.target.value } : x)) })} className="h-6 w-7 shrink-0 cursor-pointer rounded border border-line bg-transparent" />
-              <input type="range" min={0} max={100} value={l.amount} onChange={(e) => set({ layers: normalize(layers.map((x, j) => (j === idx ? { ...x, amount: +e.target.value } : x)), idx) })} className="min-w-0 flex-1 accent-[var(--c-accent)]" />
-              <span className="tabular w-8 text-right font-mono text-[10.5px] text-muted">{l.amount}%</span>
-              <button className="text-faint hover:text-err" onClick={() => { const n = layers.filter((_, j) => j !== idx); set({ layers: n.length ? n : null }); }} aria-label="Remove layer"><Trash2 size={11} /></button>
+        <div className="space-y-2">
+          {layers.length > 0 && <div className="font-medium">Layers, top first</div>}
+          {layers.map((l, idx) => ({ l, idx })).reverse().map(({ l, idx }) => (
+            <div key={idx} className="flex items-end gap-2">
+              <input type="color" aria-label={`Colour of layer ${idx + 1}`} value={l.color} onChange={(e) => set({ layers: layers.map((x, j) => (j === idx ? { ...x, color: e.target.value } : x)) })} className="h-9 w-10 shrink-0 rounded-md border border-control bg-panel p-0.5" />
+              <div className="min-w-0 flex-1"><Slider label={`Layer ${idx + 1}`} min={0} max={100} value={l.amount} unit="%" onChange={(amount) => set({ layers: normalize(layers.map((x, j) => (j === idx ? { ...x, amount } : x)), idx) })} /></div>
+              <Button size="icon" variant="ghost" title={`Remove layer ${idx + 1}`} onClick={() => { const n = layers.filter((_, j) => j !== idx); set({ layers: n.length ? n : null }); }} icon={<X size={16} />} />
             </div>
           ))}
-          {layers.length > 0 && <p className="text-[10.5px] text-faint">Top row is the upper phase. Total {layers.reduce((a, l) => a + l.amount, 0)}% of the volume.</p>}
+          <Button size="sm" icon={<Plus size={15} />} onClick={() => set({ layers: normalize([...(layers.length ? layers : [{ color: it.color, amount: it.fill }]), { color: '#f4dc6a', amount: 20 }], layers.length || 1) })}>Add a layer</Button>
         </div>
       )}
-      <Field label="Rotation" hint={`${Math.round(it.rotation)}°`}>
-        <div className="flex items-center gap-1">
-          <input type="range" min={0} max={359} value={Math.round(it.rotation)} onChange={(e) => set({ rotation: +e.target.value })} className="min-w-0 flex-1 accent-[var(--c-accent)]" />
-          <Button size="icon" variant="ghost" title="Rotate 90°" onClick={() => set({ rotation: (it.rotation + 90) % 360 })} icon={<RotateCw size={12} />} />
-        </div>
-      </Field>
-      <Field label="Scale" hint={`${it.scale.toFixed(2)}×`}>
-        <input type="range" min={0.3} max={3} step={0.05} value={it.scale} onChange={(e) => set({ scale: +e.target.value })} className="w-full accent-[var(--c-accent)]" />
-      </Field>
-      <label className="flex items-center gap-2 text-[12px] text-muted"><input type="checkbox" checked={it.flip} onChange={(e) => set({ flip: e.target.checked })} /> Mirror horizontally</label>
-      <Field label="Content label" hint="shown in report and tooltips">
-        <Input value={it.label} onChange={(e) => set({ label: e.target.value })} placeholder="e.g. 0.1 M HCl" />
-      </Field>
-      <div className="font-mono text-[10.5px] text-faint">x {Math.round(it.x)} · y {Math.round(it.y)}</div>
+      <div className="flex items-end gap-2">
+        <div className="min-w-0 flex-1"><Slider label="Rotation" min={0} max={359} value={Math.round(it.rotation)} onChange={(rotation) => set({ rotation })} unit="°" /></div>
+        <Button size="icon" variant="ghost" title="Rotate by 90°" onClick={() => set({ rotation: (it.rotation + 90) % 360 })} icon={<RotateCw size={16} />} />
+      </div>
+      <Slider label="Size" min={30} max={300} step={5} value={Math.round(it.scale * 100)} onChange={(v) => set({ scale: v / 100 })} unit="%" />
+      <Checkbox checked={it.flip} onChange={(flip) => set({ flip })}>Mirror</Checkbox>
     </>
   );
 }
@@ -637,18 +650,19 @@ function normalize(layers: Layer[], changed: number): Layer[] {
   return layers.map((l, i) => (i === changed ? l : { ...l, amount: Math.max(0, Math.round(l.amount - (over * l.amount) / others)) }));
 }
 
-function ColorField({ label, value, onChange, allowAuto, onAuto }: { label: string; value: string; onChange: (c: string) => void; allowAuto?: boolean; onAuto?: () => void }) {
+function ColorField({ label, value, onChange, auto }: { label: string; value: string; onChange: (c: string) => void; auto?: boolean }) {
   return (
-    <Field label={label}>
-      <div className="flex flex-wrap items-center gap-1">
-        {LIQUID_SWATCHES.map((c) => (
-          <button key={c} onClick={() => onChange(c)} title={c} className={cx('h-5 w-5 rounded border', value.toLowerCase() === c ? 'border-fg' : 'border-line')} style={{ background: c }} />
+    <div role="group" aria-label={label}>
+      <div className="mb-1.5 text-sm font-medium">{label}</div>
+      <div className="grid grid-cols-6 gap-1.5">
+        {LIQUIDS.map(([c, name]) => (
+          <button key={c} type="button" onClick={() => onChange(c)} title={name} aria-label={name} aria-pressed={value.toLowerCase() === c} className={cx('h-7 rounded-sm border', value.toLowerCase() === c ? 'border-fg outline-2 outline-accent' : 'border-control')} style={{ background: c }} />
         ))}
-        <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="h-5 w-7 cursor-pointer rounded border border-line bg-transparent" />
-        {allowAuto && <button onClick={onAuto} className="ml-1 text-[11px] text-muted underline">auto</button>}
       </div>
-    </Field>
+      <div className="mt-2 flex items-center gap-3">
+        <label className="flex items-center gap-2 text-sm"><input type="color" value={value || '#16202c'} onChange={(e) => onChange(e.target.value)} className="h-7 w-9 rounded-sm border border-control bg-panel p-0.5" />Other colour</label>
+        {auto && value && <Button size="sm" variant="ghost" onClick={() => onChange('')}>Same as text</Button>}
+      </div>
+    </div>
   );
 }
-
-export type { TextItem };

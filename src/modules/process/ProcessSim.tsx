@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Download, RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Bar, BarChart, CartesianGrid, ComposedChart, Line, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Download } from 'lucide-react';
 import {
   GREY_DEFAULTS,
   H2_DEFAULTS,
@@ -15,7 +15,8 @@ import {
   type H2Inputs,
   type NH3Inputs,
 } from '../../lib/economics/process';
-import { Badge, Button, CopyButton, Panel, Tabs, cx, downloadBlob } from '../../components/ui';
+import { PROCESS } from '../../lib/workspace';
+import { AXIS, Button, ChartTip, Fact, Menu, Note, Page, Section, Segmented, axisLabel, cx, downloadBlob } from '../../components/ui';
 import { useApp } from '../../store/app';
 
 type Product = 'h2' | 'nh3';
@@ -26,12 +27,11 @@ interface Scenario {
   nh3: NH3Inputs;
 }
 
-const STORAGE_KEY = 'chemlab-process-scenario';
 const DEFAULT: Scenario = { product: 'h2', h2: H2_DEFAULTS, grey: GREY_DEFAULTS, nh3: NH3_DEFAULTS };
 
 function loadScenario(): Scenario {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(PROCESS);
     if (!raw) return DEFAULT;
     const s = JSON.parse(raw) as Partial<Scenario>;
     return { product: s.product === 'nh3' ? 'nh3' : 'h2', h2: { ...H2_DEFAULTS, ...s.h2 }, grey: { ...GREY_DEFAULTS, ...s.grey }, nh3: { ...NH3_DEFAULTS, ...s.nh3 } };
@@ -43,57 +43,37 @@ function loadScenario(): Scenario {
 const eur = (v: number, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : 'n/a');
 
 /** Slider plus exact numeric entry. `scale` maps stored values to display units (0.64 shows as 64 %). */
-function Slider({ label, value, min, max, step, unit, scale = 1, onChange, hint }: { label: string; value: number; min: number; max: number; step: number; unit: string; scale?: number; onChange: (v: number) => void; hint?: string }) {
+function Assumption({ label, value, min, max, step, unit, scale = 1, onChange, hint }: { label: string; value: number; min: number; max: number; step: number; unit: string; scale?: number; onChange: (v: number) => void; hint?: string }) {
   const shown = +(value * scale).toFixed(6);
+  const onTrack = Math.min(max, Math.max(min, shown));
   return (
-    <div className="py-1" title={hint}>
-      <div className="flex items-baseline justify-between gap-2">
-        <label className="truncate text-[12px] text-muted">{label}</label>
-        <span className="flex items-baseline gap-1">
+    <div className="py-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0">{label}{hint && <span className="block text-xs text-muted">{hint}</span>}</span>
+        <span className="flex shrink-0 items-center gap-1.5">
           <input
             type="number"
-            aria-label={label}
+            aria-label={`${label} in ${unit}`}
             value={shown}
             step={step}
+            min={0}
             onChange={(e) => {
               const v = Number(e.target.value);
-              if (Number.isFinite(v)) onChange(v / scale);
+              if (Number.isFinite(v) && v >= 0) onChange(v / scale);
             }}
-            className="tabular h-5 w-16 rounded border border-transparent bg-transparent px-1 text-right font-mono text-[12px] text-fg hover:border-line focus:border-accent/60 focus:outline-none"
+            className="h-7 w-16 rounded border border-control bg-panel px-1.5 text-right"
           />
-          <span className="w-[62px] text-[11px] whitespace-nowrap text-faint">{unit}</span>
+          <span className="w-[74px] text-sm text-muted">{unit}</span>
         </span>
       </div>
-      <input type="range" min={min} max={max} step={step} value={Math.min(max, Math.max(min, shown))} onChange={(e) => onChange(Number(e.target.value) / scale)} className="range w-full" aria-label={`${label} slider`} />
+      <input type="range" min={min} max={max} step={step} value={onTrack} style={{ '--fill': `${((onTrack - min) / (max - min)) * 100}%` } as React.CSSProperties} onChange={(e) => onChange(Number(e.target.value) / scale)} aria-label={`${label} slider`} />
     </div>
   );
 }
 
-function Group({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="border-b border-line px-3 py-2 last:border-0">
-      <div className="mb-0.5 text-[10.5px] font-semibold tracking-[0.08em] text-faint uppercase">{title}</div>
-      {children}
-    </div>
-  );
-}
-
-function Tile({ label, value, unit, sub, tone }: { label: string; value: string; unit: string; sub?: React.ReactNode; tone?: 'accent' | 'ok' | 'warn' }) {
-  return (
-    <div className="min-w-0 rounded-lg border border-line bg-panel px-3 py-2.5">
-      <div className="truncate text-[11.5px] text-muted">{label}</div>
-      <div className="mt-1 flex items-baseline gap-1">
-        <span className={cx('tabular font-mono text-[22px] leading-none font-semibold', tone === 'accent' && 'text-accent', tone === 'ok' && 'text-ok', tone === 'warn' && 'text-warn', !tone && 'text-fg')}>{value}</span>
-        <span className="text-[11.5px] text-faint">{unit}</span>
-      </div>
-      {sub && <div className="mt-1.5 text-[11px] leading-snug text-faint">{sub}</div>}
-    </div>
-  );
-}
-
-const SEG_COLORS = ['var(--c-accent)', 'var(--c-accent-2)', '#a78bfa', '#f472b6', 'var(--c-faint)'];
-
-const tipBox = 'rounded border border-line-strong bg-panel px-2 py-1.5 font-mono text-[11px] shadow-lg';
+const SEG_COLORS = ['var(--c-s1)', 'var(--c-s2)', 'var(--c-s3)', 'var(--c-s4)', 'var(--c-s5)'];
+const greyShade = (i: number) => `color-mix(in srgb, var(--c-neutral) ${100 - i * 28}%, var(--c-panel))`;
+const signed = (v: number, d: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${eur(Math.abs(v), d)}`;
 
 export default function ProcessSim() {
   const [sc, setSc] = useState<Scenario>(loadScenario);
@@ -105,13 +85,13 @@ export default function ProcessSim() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(sc));
+      localStorage.setItem(PROCESS, JSON.stringify(sc));
     } catch {
       /* storage unavailable, scenario stays in memory */
     }
   }, [sc]);
 
-  const valid = h2.efficiencyLHV > 0 && h2.capacityFactor > 0 && h2.sizeMw > 0 && h2.lifetime >= 1;
+  const valid = h2.efficiencyLHV > 0 && h2.efficiencyLHV <= 1 && h2.capacityFactor <= 1 && h2.capacityFactor > 0 && h2.sizeMw > 0 && h2.lifetime >= 1;
 
   const res = useMemo(() => {
     if (!valid) return null;
@@ -124,14 +104,13 @@ export default function ProcessSim() {
         unit,
         green: h.lcoh,
         grey: g.cost,
-        greyLabel: 'SMR with CO₂ cost',
-        breakEven: beH2,
+                breakEven: beH2,
         output: `${eur(h.annualTonnes, 0)} t H₂ per year`,
         segments: [
           { key: 'Electricity', v: h.breakdown.electricity },
-          { key: 'Electrolyser CAPEX', v: h.breakdown.capex },
-          { key: 'Fixed O&M', v: h.breakdown.om },
-          { key: 'Stack replacement', v: h.breakdown.stack },
+          { key: 'Electrolyser', v: h.breakdown.capex },
+          { key: 'Upkeep', v: h.breakdown.om },
+          { key: 'New stack', v: h.breakdown.stack },
           { key: 'Water', v: h.breakdown.water },
         ],
         greySegments: [
@@ -155,17 +134,16 @@ export default function ProcessSim() {
       unit: 'EUR/t',
       green: a.lcoa,
       grey: greyNh3,
-      greyLabel: 'Same loop on SMR H₂',
-      breakEven: (greyNh3 - a0) / slope,
+            breakEven: (greyNh3 - a0) / slope,
       output: `${eur(a.tonnesPerYear, 0)} t NH₃ per year`,
       segments: [
         { key: 'Hydrogen', v: a.breakdown.hydrogen },
-        { key: 'Synthesis CAPEX', v: a.breakdown.synthesisCapex },
-        { key: 'Synthesis O&M', v: a.breakdown.synthesisOm },
-        { key: 'ASU and loop power', v: a.breakdown.power },
+        { key: 'Synthesis plant', v: a.breakdown.synthesisCapex },
+        { key: 'Synthesis upkeep', v: a.breakdown.synthesisOm },
+        { key: 'Synthesis electricity', v: a.breakdown.power },
       ],
       greySegments: [
-        { key: 'SMR hydrogen', v: g.cost * H2_PER_NH3 * 1000 },
+        { key: 'Hydrogen from gas', v: g.cost * H2_PER_NH3 * 1000 },
         { key: 'Synthesis', v: a.breakdown.synthesisCapex + a.breakdown.synthesisOm + a.breakdown.power },
       ],
       sec: h.sec,
@@ -208,7 +186,7 @@ export default function ProcessSim() {
   const gap = res ? res.green - res.grey : 0;
   const dp = product === 'h2' ? 2 : 0;
 
-  // Publish a compact summary for the lab report
+  // Publish a compact summary for the report
   useEffect(() => {
     if (!res) return;
     setModuleNote(
@@ -243,214 +221,162 @@ export default function ProcessSim() {
     downloadBlob(rows.map((r) => r.join(',')).join('\n'), `process-${product}-scenario.csv`, 'text/csv');
   };
 
+  const name = product === 'h2' ? 'hydrogen' : 'ammonia';
+  const parity = Number.isFinite(co2Parity) && co2Parity > 0 ? `a CO₂ price of ${eur(co2Parity, 0)} EUR/t` : null;
+
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 gap-3 overflow-auto p-3 lg:grid-cols-[300px_minmax(0,1fr)] lg:overflow-hidden">
-      {/* Inputs */}
-      <Panel
-        title="Scenario"
-        bodyClass="overflow-y-auto"
-        className="lg:min-h-0"
-        actions={
-          <Button size="sm" variant="ghost" icon={<RotateCcw size={12} />} onClick={() => setSc({ ...DEFAULT, product })} title="Reset inputs to the reference case">
-            Reset
-          </Button>
-        }
-      >
-        <div className="border-b border-line p-3">
-          <Tabs<Product>
-            value={product}
-            onChange={(p) => setSc((s) => ({ ...s, product: p }))}
-            items={[
-              { id: 'h2', label: 'Green hydrogen' },
-              { id: 'nh3', label: 'Green ammonia' },
-            ]}
-            className="w-full [&>button]:flex-1 [&>button]:justify-center"
-          />
-        </div>
-        <Group title="Power">
-          <Slider label="Electricity price" value={h2.electricityPrice} min={0} max={200} step={1} unit="EUR/MWh" onChange={setH2('electricityPrice')} />
-          <Slider label="Capacity factor" value={h2.capacityFactor} min={5} max={98} step={1} unit="%" scale={100} onChange={setH2('capacityFactor')} hint="Full load hours divided by 8760" />
-        </Group>
-        <Group title="Electrolyser">
-          <Slider label="System efficiency" value={h2.efficiencyLHV} min={40} max={85} step={1} unit="% LHV" scale={100} onChange={setH2('efficiencyLHV')} />
-          <Slider label="CAPEX" value={h2.capexPerKw} min={300} max={3500} step={50} unit="EUR/kW" onChange={setH2('capexPerKw')} />
-          <Slider label="Fixed O&M" value={h2.fixedOmPct} min={0} max={8} step={0.5} unit="% CAPEX" onChange={setH2('fixedOmPct')} />
-          <Slider label="Stack replacement" value={h2.stackReplacementPct} min={0} max={50} step={1} unit="% CAPEX" onChange={setH2('stackReplacementPct')} />
-          <Slider label="Plant size" value={h2.sizeMw} min={1} max={1000} step={1} unit="MW" onChange={setH2('sizeMw')} />
-        </Group>
-        <Group title="Finance">
-          <Slider label="WACC" value={h2.wacc} min={0} max={15} step={0.5} unit="%" scale={100} onChange={setH2('wacc')} />
-          <Slider label="Lifetime" value={h2.lifetime} min={5} max={35} step={1} unit="years" onChange={setH2('lifetime')} />
-        </Group>
-        {product === 'nh3' && (
-          <Group title="Haber-Bosch loop">
-            <Slider label="Synthesis CAPEX" value={nh3.hbCapexPerTpa} min={300} max={2000} step={25} unit="EUR/(t/a)" onChange={setNh3('hbCapexPerTpa')} hint="ASU, compression and synthesis loop per tonne of annual NH₃ capacity" />
-            <Slider label="Loop power demand" value={nh3.hbPowerMwhPerT} min={0.3} max={1.2} step={0.01} unit="MWh/t" onChange={setNh3('hbPowerMwhPerT')} />
-            <Slider label="Synthesis O&M" value={nh3.hbOmPct} min={0} max={6} step={0.5} unit="% CAPEX" onChange={setNh3('hbOmPct')} />
-          </Group>
-        )}
-        <Group title="Grey benchmark">
-          <Slider label="Natural gas" value={grey.gasPrice} min={5} max={150} step={1} unit="EUR/MWh" onChange={setGrey('gasPrice')} />
-          <Slider label="CO₂ price" value={grey.co2Price} min={0} max={300} step={5} unit="EUR/t" onChange={setGrey('co2Price')} hint="EU ETS allowance price" />
-        </Group>
-      </Panel>
+    <Page
+      title="Process cost"
+      meta="What green hydrogen and ammonia cost, and when they beat the fossil route"
+      actions={
+        <>
+          <Segmented<Product> label="Product" value={product} onChange={(p) => setSc((s) => ({ ...s, product: p }))} items={[{ id: 'h2', label: 'Hydrogen' }, { id: 'nh3', label: 'Ammonia' }]} />
+          <Menu label="Export" icon={<Download size={16} />} items={[
+            { label: 'Results and curve', hint: 'CSV', onSelect: exportCsv, disabled: !res },
+            { label: 'Assumptions', hint: 'JSON', onSelect: () => downloadBlob(JSON.stringify(sc, null, 2), `process-${product}-scenario.json`, 'application/json') },
+          ]} />
+        </>
+      }
+    >
+      <div className="grid min-h-full lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0 space-y-10 px-4 py-6 md:px-6">
+          {!res ? (
+            <Note tone="warn">This cannot be calculated. Efficiency and running time must lie between 0 and 100 %, the plant size above zero and the lifetime at one year or more.</Note>
+          ) : (
+            <>
+              <div aria-live="polite">
+                <p className="max-w-3xl text-2xl font-semibold tracking-tight text-balance">
+                  Green {name} costs {eur(res.green, dp)} {res.unit}, {gap > 0 ? `${eur((gap / res.grey) * 100, 0)} % more` : `${eur((-gap / res.grey) * 100, 0)} % less`} than the fossil route.
+                </p>
+                <p className="mt-2 max-w-3xl text-lg text-muted">
+                  {res.breakEven >= 0
+                    ? `It breaks even once electricity costs ${eur(res.breakEven, 1)} EUR/MWh. You assume ${eur(h2.electricityPrice, 0)}.`
+                    : `Even free electricity would not close the gap, because the plant alone costs more.${parity ? ` It would take ${parity}.` : ''}`}
+                </p>
+              </div>
 
-      {/* Results */}
-      <div className="flex min-h-0 flex-col gap-3 lg:overflow-y-auto">
-        {!res ? (
-          <Panel title="Results">
-            <p className="text-muted">Efficiency, capacity factor and plant size must be above zero, lifetime at least one year.</p>
-          </Panel>
-        ) : (
-          <>
-            <div className="grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4">
-              <Tile label={product === 'h2' ? 'Levelized cost of hydrogen' : 'Levelized cost of ammonia'} value={eur(res.green, dp)} unit={res.unit} tone="accent" sub={`${eur(res.sec, 1)} kWh per kg H₂`} />
-              <Tile label="Grey benchmark" value={eur(res.grey, dp)} unit={res.unit} sub={res.greyLabel} />
-              <Tile
-                label={gap > 0 ? 'Green premium' : 'Green advantage'}
-                value={`${gap > 0 ? '+' : '−'}${eur(Math.abs(gap), dp)}`}
-                unit={res.unit}
-                tone={gap > 0 ? 'warn' : 'ok'}
-                sub={`${eur((Math.abs(gap) / res.grey) * 100, 0)} % ${gap > 0 ? 'above' : 'below'} grey`}
-              />
-              <Tile
-                label="Break even electricity"
-                value={res.breakEven < 0 ? 'none' : eur(res.breakEven, 1)}
-                unit={res.breakEven < 0 ? '' : 'EUR/MWh'}
-                tone={res.breakEven < 0 ? 'warn' : undefined}
-                sub={res.breakEven < 0 ? `Fixed costs exceed grey. Parity at CO₂ ${eur(co2Parity, 0)} EUR/t` : res.output}
-              />
-            </div>
-
-            <div className="grid shrink-0 grid-cols-1 gap-3 2xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-              <Panel
-                title="Cost versus electricity price"
-                actions={
-                  <Button size="sm" variant="ghost" icon={<Download size={12} />} onClick={exportCsv}>
-                    CSV
-                  </Button>
-                }
-              >
-                <div className="h-[300px]">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ComposedChart data={sweep} margin={{ top: 8, right: 16, bottom: 20, left: 4 }}>
-                      <CartesianGrid stroke="var(--c-grid)" />
-                      <XAxis dataKey="price" type="number" domain={[0, 'dataMax']} tick={{ fill: 'var(--c-muted)', fontSize: 11 }} stroke="var(--c-border-strong)" label={{ value: 'Electricity price (EUR/MWh)', position: 'insideBottom', offset: -10, fill: 'var(--c-faint)', fontSize: 11 }} />
-                      <YAxis tick={{ fill: 'var(--c-muted)', fontSize: 11 }} stroke="var(--c-border-strong)" width={54} tickFormatter={(v: number) => eur(v, product === 'h2' ? 1 : 0)} label={{ value: res.unit, angle: -90, position: 'insideLeft', fill: 'var(--c-faint)', fontSize: 11, dx: 8, dy: 20 }} />
-                      <Tooltip
-                        isAnimationActive={false}
-                        cursor={{ stroke: 'var(--c-border-strong)' }}
-                        content={({ active, payload }) => {
-                          const p = payload?.[0]?.payload as { price: number; green: number; grey: number } | undefined;
-                          if (!active || !p) return null;
-                          return (
-                            <div className={tipBox}>
-                              <div className="text-muted">{eur(p.price, 1)} EUR/MWh</div>
-                              <div className="flex items-center gap-1.5"><i className="inline-block h-0.5 w-3 bg-accent" />green {eur(p.green, dp)}</div>
-                              <div className="flex items-center gap-1.5"><i className="inline-block h-0.5 w-3 bg-muted" />grey {eur(p.grey, dp)}</div>
-                            </div>
-                          );
-                        }}
-                      />
-                      <Legend verticalAlign="top" height={24} iconType="plainline" wrapperStyle={{ fontSize: 11, color: 'var(--c-muted)' }} />
-                      <Line name="Green" dataKey="green" stroke="var(--c-accent)" strokeWidth={2} dot={false} isAnimationActive={false} />
-                      <Line name="Grey benchmark" dataKey="grey" stroke="var(--c-muted)" strokeDasharray="5 4" strokeWidth={2} dot={false} isAnimationActive={false} />
-                      <ReferenceLine x={h2.electricityPrice} stroke="var(--c-border-strong)" label={{ value: 'current', fill: 'var(--c-faint)', fontSize: 10, position: 'insideTopLeft' }} />
-                      {res.breakEven >= 0 && <ReferenceDot x={res.breakEven} y={res.grey} r={5} fill="var(--c-warn)" stroke="var(--c-panel)" strokeWidth={2} label={{ value: `break even ${eur(res.breakEven, 0)}`, position: 'top', fill: 'var(--c-warn)', fontSize: 11 }} />}
-                    </ComposedChart>
-                  </ResponsiveContainer>
-                </div>
-              </Panel>
-
-              <Panel title="Cost structure" actions={<Badge>{res.unit}</Badge>}>
-                <div className="space-y-4">
+              <Section title="Where the money goes" hint={`${res.unit}, both bars on the same scale`}>
+                <div className="space-y-6">
                   {[
-                    { name: 'Green', segs: res.segments, tot: total },
-                    { name: 'Grey', segs: res.greySegments, tot: res.grey },
+                    { name: `Green ${name}`, segs: res.segments, tot: total, color: (i: number) => SEG_COLORS[i] },
+                    { name: 'Fossil route', segs: res.greySegments, tot: res.grey, color: greyShade },
                   ].map((row) => (
                     <div key={row.name}>
-                      <div className="mb-1 flex justify-between text-[12px]">
-                        <span className="text-muted">{row.name}</span>
-                        <span className="tabular font-mono">{eur(row.tot, dp)}</span>
+                      <div className="flex items-baseline justify-between"><span className="font-medium">{row.name}</span><span className="font-semibold">{eur(row.tot, dp)}</span></div>
+                      <div className="my-2 flex h-7 gap-0.5" style={{ width: `${(row.tot / Math.max(total, res.grey)) * 100}%` }}>
+                        {row.segs.map((s, i) => <div key={s.key} title={`${s.key} ${eur(s.v, dp)} ${res.unit}`} className="min-w-px first:rounded-l-sm last:rounded-r-sm" style={{ flexGrow: Math.max(s.v, 0), flexBasis: 0, background: row.color(i) }} />)}
                       </div>
-                      {/* width relative to the larger of both totals so the bars compare */}
-                      <div className="flex h-3 gap-[2px] overflow-hidden rounded" style={{ width: `${(row.tot / Math.max(total, res.grey)) * 100}%` }}>
+                      <ul className="flex flex-wrap gap-x-6 gap-y-1">
                         {row.segs.map((s, i) => (
-                          <div key={s.key} title={`${s.key} ${eur(s.v, dp)} ${res.unit}`} style={{ flexGrow: Math.max(s.v, 0), background: row.name === 'Grey' ? `color-mix(in srgb, var(--c-muted) ${80 - i * 22}%, transparent)` : SEG_COLORS[i] }} />
-                        ))}
-                      </div>
-                      <ul className="mt-2 space-y-0.5 text-[12px]">
-                        {row.segs.map((s, i) => (
-                          <li key={s.key} className="flex items-center justify-between gap-2">
-                            <span className="flex min-w-0 items-center gap-1.5 text-muted">
-                              <i className="inline-block h-2 w-2 shrink-0 rounded-sm" style={{ background: row.name === 'Grey' ? `color-mix(in srgb, var(--c-muted) ${80 - i * 22}%, transparent)` : SEG_COLORS[i] }} />
-                              <span className="truncate">{s.key}</span>
-                            </span>
-                            <span className="tabular font-mono">
-                              {eur(s.v, dp)} <span className="text-faint">{((s.v / row.tot) * 100).toFixed(0)} %</span>
-                            </span>
-                          </li>
+                          <li key={s.key} className="flex items-center gap-2"><i className="h-2.5 w-2.5 rounded-xs" style={{ background: row.color(i) }} /><span className="text-muted">{s.key}</span><span className="font-medium">{eur(s.v, dp)}</span></li>
                         ))}
                       </ul>
                     </div>
                   ))}
                 </div>
-              </Panel>
-            </div>
+              </Section>
 
-            <div className="grid shrink-0 grid-cols-1 gap-3 2xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-              <Panel title="Sensitivity, each input ±20 %">
-                <div className="h-[250px]">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={tor} layout="vertical" stackOffset="sign" margin={{ top: 4, right: 16, bottom: 18, left: 8 }} barCategoryGap={6}>
-                      <CartesianGrid stroke="var(--c-grid)" horizontal={false} />
-                      <XAxis type="number" tick={{ fill: 'var(--c-muted)', fontSize: 11 }} stroke="var(--c-border-strong)" tickFormatter={(v: number) => `${v > 0 ? '+' : ''}${eur(v, product === 'h2' ? 2 : 0)}`} label={{ value: `Change in cost (${res.unit})`, position: 'insideBottom', offset: -8, fill: 'var(--c-faint)', fontSize: 11 }} />
-                      <YAxis type="category" dataKey="label" width={118} tick={{ fill: 'var(--c-muted)', fontSize: 11 }} stroke="var(--c-border-strong)" />
-                      <Tooltip
-                        isAnimationActive={false}
-                        cursor={{ fill: 'var(--c-hover)' }}
-                        content={({ active, payload }) => {
+              <div className="grid gap-x-10 gap-y-10 2xl:grid-cols-2">
+                <Section title="How the electricity price moves it">
+                  <Legend items={[['var(--c-s1)', `Green ${name}`], ['var(--c-neutral)', 'Fossil route']]} />
+                  <div className="h-72" role="img" aria-label={`Cost of green ${name} against electricity price, compared with a constant fossil cost of ${eur(res.grey, dp)} ${res.unit}`}>
+                    <ResponsiveContainer>
+                      <ComposedChart data={sweep} margin={{ top: 22, right: 16, bottom: 22, left: 0 }}>
+                        <CartesianGrid stroke="var(--c-grid)" vertical={false} />
+                        <XAxis {...AXIS} dataKey="price" type="number" domain={[0, 'dataMax']} label={{ ...axisLabel('Electricity price (EUR/MWh)'), position: 'insideBottom', offset: -14 }} />
+                        <YAxis {...AXIS} width={56} tickFormatter={(v: number) => eur(v, product === 'h2' ? 1 : 0)} />
+                        <Tooltip isAnimationActive={false} cursor={{ stroke: 'var(--c-control)' }} content={({ active, payload }) => {
+                          const p = payload?.[0]?.payload as { price: number; green: number; grey: number } | undefined;
+                          return active && p ? <ChartTip title={`${eur(p.price, 1)} EUR/MWh`} rows={[{ color: 'var(--c-s1)', label: 'Green', value: eur(p.green, dp) }, { color: 'var(--c-neutral)', label: 'Fossil', value: eur(p.grey, dp) }]} /> : null;
+                        }} />
+                        <ReferenceLine x={h2.electricityPrice} stroke="var(--c-control)" label={{ value: 'your price', fill: 'var(--c-muted)', fontSize: 12, position: 'top' }} />
+                        <Line dataKey="grey" stroke="var(--c-neutral)" strokeWidth={2} dot={false} activeDot={false} isAnimationActive={false} />
+                        <Line dataKey="green" stroke="var(--c-s1)" strokeWidth={2} dot={false} isAnimationActive={false} />
+                        {res.breakEven >= 0 && <ReferenceDot x={res.breakEven} y={res.grey} r={5} fill="var(--c-accent)" stroke="var(--c-panel)" strokeWidth={2} label={{ value: `break even ${eur(res.breakEven, 0)}`, position: 'bottom', offset: 10, fill: 'var(--c-text)', fontSize: 12 }} />}
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Section>
+                <Section title="What matters most" hint={`Change in ${res.unit} when one assumption moves by 20 %`}>
+                  <Legend items={[['var(--c-s1)', '20 % lower'], ['var(--c-s2)', '20 % higher']]} />
+                  <div className="h-64" role="img" aria-label={`Sensitivity chart. The largest influence is ${tor[0]?.label}.`}>
+                    <ResponsiveContainer>
+                      <BarChart data={tor} layout="vertical" stackOffset="sign" margin={{ top: 4, right: 16, bottom: 4, left: 0 }} barCategoryGap={8}>
+                        <CartesianGrid stroke="var(--c-grid)" horizontal={false} />
+                        <XAxis {...AXIS} type="number" tickFormatter={(v: number) => signed(v, dp)} />
+                        <YAxis {...AXIS} type="category" dataKey="label" width={118} axisLine={false} />
+                        <Tooltip isAnimationActive={false} cursor={{ fill: 'var(--c-hover)' }} content={({ active, payload }) => {
                           const p = payload?.[0]?.payload as { label: string; low: number; high: number } | undefined;
-                          if (!active || !p) return null;
-                          return (
-                            <div className={tipBox}>
-                              <div className="text-muted">{p.label}</div>
-                              <div>−20 % → {p.low > 0 ? '+' : ''}{eur(p.low, dp)}</div>
-                              <div>+20 % → {p.high > 0 ? '+' : ''}{eur(p.high, dp)}</div>
-                            </div>
-                          );
-                        }}
-                      />
-                      <Legend verticalAlign="top" height={22} iconType="square" wrapperStyle={{ fontSize: 11, color: 'var(--c-muted)' }} />
-                      <ReferenceLine x={0} stroke="var(--c-border-strong)" />
-                      <Bar name="Input −20 %" dataKey="low" stackId="s" fill="var(--c-accent-2)" radius={2} isAnimationActive={false} />
-                      <Bar name="Input +20 %" dataKey="high" stackId="s" fill="var(--c-accent)" radius={2} isAnimationActive={false} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </Panel>
+                          return active && p ? <ChartTip title={p.label} rows={[{ color: 'var(--c-s1)', label: '20 % lower', value: signed(p.low, dp) }, { color: 'var(--c-s2)', label: '20 % higher', value: signed(p.high, dp) }]} /> : null;
+                        }} />
+                        <Bar dataKey="low" stackId="s" fill="var(--c-s1)" barSize={14} isAnimationActive={false} />
+                        <Bar dataKey="high" stackId="s" fill="var(--c-s2)" barSize={14} isAnimationActive={false} />
+                        <ReferenceLine x={0} stroke="var(--c-control)" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Section>
+              </div>
 
-              <Panel title="Method" actions={<CopyButton text={JSON.stringify(sc, null, 2)} label="Scenario JSON" />}>
-                <div className="space-y-2 text-[12px] leading-relaxed text-muted">
-                  <p>
-                    Levelized cost uses annualised CAPEX with the capital recovery factor <span className="font-mono text-fg">CRF = r(1+r)ⁿ / ((1+r)ⁿ − 1)</span>, fixed O&amp;M as a share of CAPEX and one stack replacement at mid life, discounted to today.
-                  </p>
-                  <p>
-                    Specific energy is <span className="font-mono text-fg">33.33 kWh/kg ÷ η</span> on the lower heating value. Output is plant size × 8760 h × capacity factor ÷ specific energy.
-                  </p>
-                  {product === 'nh3' && (
-                    <p>
-                      Ammonia needs <span className="font-mono text-fg">{eur(H2_PER_NH3 * 1000, 1)} kg H₂ per t NH₃</span> from 3 H₂ + N₂ → 2 NH₃. The grey case runs the same loop on SMR hydrogen.
-                    </p>
-                  )}
-                  <p>Grey hydrogen assumes 0.045 MWh gas and 9 kg CO₂ per kg H₂ plus 0.25 EUR/kg other costs. Real terms, no subsidies, no grid fees or taxes.</p>
-                  <p className="text-faint">Screening model for teaching and early stage comparisons, not an investment appraisal.</p>
-                </div>
-              </Panel>
-            </div>
-          </>
-        )}
+              <div className="grid gap-x-10 gap-y-8 2xl:grid-cols-2">
+                <Section title="Plant">
+                  <dl>
+                    <Fact label="Output" value={res.output} />
+                    <Fact label="Investment" value={eur(res.capexTotal / 1e6, 0)} unit="million EUR" />
+                    <Fact label="Electricity for hydrogen" value={eur(res.sec, 1)} unit="kWh/kg" />
+                  </dl>
+                </Section>
+                <Section title="How this is calculated">
+                  <div className="max-w-prose space-y-2 text-muted">
+                    <p>The investment is spread over the lifetime with the capital recovery factor r(1+r)ⁿ / ((1+r)ⁿ − 1). Upkeep is a share of the investment. The stack is replaced once at half the lifetime and discounted to today.</p>
+                    <p>The energy demand is 33.33 kWh/kg divided by the efficiency, based on the lower heating value.</p>
+                    {product === 'nh3' && <p>One tonne of ammonia needs {eur(H2_PER_NH3 * 1000, 1)} kg of hydrogen. The fossil route feeds the same synthesis loop with hydrogen from natural gas.</p>}
+                    <p>Fossil hydrogen assumes 0.045 MWh of gas and 9 kg of CO₂ per kilogram plus 0.25 EUR/kg of other costs. No subsidies, grid fees or taxes are included. This is a screening model for learning and first comparisons and does not replace an investment appraisal.</p>
+                  </div>
+                </Section>
+              </div>
+            </>
+          )}
+        </div>
+
+        <aside className="space-y-6 border-t border-line px-4 py-5 md:px-6 lg:border-t-0 lg:border-l lg:px-5">
+          <Section title="Assumptions" actions={<Button size="sm" variant="ghost" onClick={() => setSc({ ...DEFAULT, product })}>Reset</Button>}>
+            <Group title="Electricity" first>
+              <Assumption label="Price" value={h2.electricityPrice} min={0} max={200} step={1} unit="EUR/MWh" onChange={setH2('electricityPrice')} />
+              <Assumption label="Running time" hint="Share of the year at full load" value={h2.capacityFactor} min={5} max={98} step={1} unit="%" scale={100} onChange={setH2('capacityFactor')} />
+            </Group>
+            <Group title="Electrolyser">
+              <Assumption label="Efficiency" value={h2.efficiencyLHV} min={40} max={85} step={1} unit="% LHV" scale={100} onChange={setH2('efficiencyLHV')} />
+              <Assumption label="Investment" value={h2.capexPerKw} min={300} max={3500} step={50} unit="EUR/kW" onChange={setH2('capexPerKw')} />
+              <Assumption label="Plant size" value={h2.sizeMw} min={1} max={1000} step={1} unit="MW" onChange={setH2('sizeMw')} />
+              <Assumption label="Upkeep per year" value={h2.fixedOmPct} min={0} max={8} step={0.5} unit="% of invest" onChange={setH2('fixedOmPct')} />
+              <Assumption label="New stack" value={h2.stackReplacementPct} min={0} max={50} step={1} unit="% of invest" onChange={setH2('stackReplacementPct')} />
+            </Group>
+            <Group title="Financing">
+              <Assumption label="Cost of capital (WACC)" value={h2.wacc} min={0} max={15} step={0.5} unit="%" scale={100} onChange={setH2('wacc')} />
+              <Assumption label="Lifetime" value={h2.lifetime} min={5} max={35} step={1} unit="years" onChange={setH2('lifetime')} />
+            </Group>
+            {product === 'nh3' && (
+              <Group title="Ammonia synthesis">
+                <Assumption label="Investment" value={nh3.hbCapexPerTpa} min={300} max={2000} step={25} unit="EUR/(t/a)" onChange={setNh3('hbCapexPerTpa')} />
+                <Assumption label="Electricity demand" value={nh3.hbPowerMwhPerT} min={0.3} max={1.2} step={0.01} unit="MWh/t" onChange={setNh3('hbPowerMwhPerT')} />
+                <Assumption label="Upkeep per year" value={nh3.hbOmPct} min={0} max={6} step={0.5} unit="% of invest" onChange={setNh3('hbOmPct')} />
+              </Group>
+            )}
+            <Group title="Fossil route">
+              <Assumption label="Natural gas" value={grey.gasPrice} min={5} max={150} step={1} unit="EUR/MWh" onChange={setGrey('gasPrice')} />
+              <Assumption label="CO₂ price" hint="EU emissions trading" value={grey.co2Price} min={0} max={300} step={5} unit="EUR/t" onChange={setGrey('co2Price')} />
+            </Group>
+          </Section>
+        </aside>
       </div>
-    </div>
+    </Page>
   );
 }
+
+const Group = ({ title, first, children }: { title: string; first?: boolean; children: ReactNode }) => (
+  <div className={cx('pt-3 pb-2', !first && 'border-t border-line')}><h3 className="font-semibold">{title}</h3>{children}</div>
+);
+const Legend = ({ items }: { items: [string, string][] }) => (
+  <div className="mb-2 flex flex-wrap gap-5 text-sm">{items.map(([c, l]) => <span key={l} className="flex items-center gap-2"><i className="h-2.5 w-2.5 rounded-xs" style={{ background: c }} />{l}</span>)}</div>
+);

@@ -3,7 +3,7 @@ import type { Descriptors } from './rdkit';
 /** Generates a runnable RDKit script that reproduces the in-browser descriptors. */
 export function rdkitSnippet(smilesList: string[], name = 'molecules'): string {
   const list = smilesList.map((s) => `    "${s.replace(/"/g, '\\"')}",`).join('\n');
-  return `# ChemLab Studio export. Reproduces the browser descriptors with RDKit.
+  return `# CHEMLAB X export. Reproduces the browser descriptors with RDKit.
 # pip install rdkit pandas torch
 import pandas as pd
 from rdkit import Chem
